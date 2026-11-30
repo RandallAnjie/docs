@@ -15908,3 +15908,40 @@ button.page-icon-display:hover {
 .sidebar-section-heading > button:disabled {
   opacity: 1;
 }
+
+/* ══ Databases laid out like Notion: row handles live in the page margin ══ */
+/* Full-page database: 96px side margins; the row checkbox column sits in the
+   left one, and the table scrolls sideways out to the page's right edge. */
+@media (min-width: 760px) {
+  .document-sheet.has-database {
+    width: calc(100% - 192px);
+    overflow-x: visible;
+  }
+  .document-sheet.has-database .database-table-wrap {
+    width: auto;
+    margin-right: -96px;
+    margin-left: -56px;
+    padding-right: 72px;
+  }
+  .document-sheet.has-database .database-board,
+  .document-sheet.has-database .database-timeline-view {
+    margin-right: -96px;
+    padding-right: 72px;
+  }
+  /* Inline database: the name column lines up with the text, the checkbox
+     column hangs in the margin, and wide views run into the right margin. */
+  .document-sheet:has(.rdocs-database-block) {
+    overflow-x: visible;
+  }
+  .rdocs-database-block .database-table-wrap {
+    width: auto;
+    margin-right: calc(-1 * var(--db-bleed-right, 0px));
+    margin-left: -56px;
+    padding-right: var(--db-bleed-right, 0px);
+  }
+  .rdocs-database-block .database-board,
+  .rdocs-database-block .database-timeline-view {
+    margin-right: calc(-1 * var(--db-bleed-right, 0px));
+    padding-right: var(--db-bleed-right, 0px);
+  }
+}
