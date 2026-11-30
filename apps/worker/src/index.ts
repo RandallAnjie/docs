@@ -2068,6 +2068,16 @@ function notionDependencies(env: Env): NotionDependencies {
     },
     writePageContent: (input) => writeImportedPageContent(env, input),
     replacePageContent: (input) => replaceImportedPageContent(env, input),
+    saveRevision: async ({ pageId, actorId, label }) => {
+      const page = await findPage(env, pageId);
+      if (!page) return;
+      await captureRevision(env, page, {
+        kind: 'automatic',
+        label,
+        description: '覆盖前自动保存，可在历史版本中恢复',
+        createdBy: actorId,
+      }).catch(() => undefined);
+    },
     databasesApi: handleDatabasesApi,
     bulkCreateRows: bulkCreateDatabaseRows,
   };

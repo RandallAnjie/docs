@@ -11,6 +11,7 @@ import {
   latestNotionImport,
   listSpaces,
   startNotionImport,
+  startNotionSync,
   stepNotionImport,
   type NotionConnection,
   type NotionImportJob,
@@ -252,6 +253,27 @@ function NotionTreeImport({
     }
   };
 
+  const sync = async () => {
+    if (
+      !(await confirmDialog({
+        title: '同步 Notion 更新',
+        message:
+          '检查之前导入的页面和数据库：Notion 里改过的会覆盖 Rdocs 中的对应内容（覆盖前自动保存历史版本，可随时恢复），新增的子页面和记录会一起导入。Notion 中已删除的内容在 Rdocs 保留。',
+        confirmLabel: '开始同步',
+      }))
+    ) {
+      return;
+    }
+    setError(null);
+    try {
+      const result = await startNotionSync(organizationId);
+      setJob(result.job);
+      if (result.job) void drive(result.job);
+    } catch (reason) {
+      setError(fail(reason, '无法开始同步'));
+    }
+  };
+
   const retryFailed = async () => {
     if (!job) return;
     setError(null);
@@ -290,13 +312,12 @@ function NotionTreeImport({
         <div className={`notion-import-progress is-${job.status}`} aria-live="polite">
           <div className="notion-import-progress-head">
             <strong>
-              {job.status === 'running'
-                ? '正在导入…'
-                : job.status === 'completed'
-                  ? job.failed
-                    ? `导入完成，${job.failed} 项失败`
-                    : '导入完成'
-                  : '导入已取消'}
+              {(() => {
+                const noun = job.mode === 'sync' ? '同步' : '导入';
+                if (job.status === 'running') return `正在${noun}…`;
+                if (job.status === 'cancelled') return `${noun}已取消`;
+                return job.failed ? `${noun}完成，${job.failed} 项失败` : `${noun}完成`;
+              })()}
             </strong>
             <span>
               {processed} / {job.total}
@@ -315,7 +336,16 @@ function NotionTreeImport({
           ) : active && job.delayed ? (
             <small>{job.delayed} 项遇到限流，稍后自动重试</small>
           ) : null}
-          {job.imported.length ? (
+          {job.mode === 'sync' ? (
+            <small className="notion-sync-outcomes">
+              已更新 {job.outcomes.updated} · 新增 {job.outcomes.created} · 无变化{' '}
+              {job.outcomes.unchanged}
+              {job.outcomes.deletedInNotion
+                ? ` · Notion 中已删除 ${job.outcomes.deletedInNotion}（Rdocs 保留）`
+                : ''}
+            </small>
+          ) : null}
+          {job.mode !== 'sync' && job.imported.length ? (
             <div className="notion-import-links">
               {job.imported.map((item) => (
                 <a key={item.pageId} href={`/p/${encodeURIComponent(item.pageId)}`}>
@@ -388,6 +418,9 @@ function NotionTreeImport({
             </label>
             <button type="button" disabled={loading} onClick={() => void loadTree()}>
               <RefreshCw size={14} /> 刷新
+            </button>
+            <button type="button" onClick={() => void sync()}>
+              <RefreshCw size={14} /> 同步 Notion 更新
             </button>
           </div>
           {loading && !roots ? <p className="tenant-panel-note">正在读取 Notion 目录…</p> : null}

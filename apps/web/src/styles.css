@@ -15693,3 +15693,9 @@ button.page-icon-display:hover {
   font-size: 13px;
   cursor: pointer;
 }
+.notion-tree-toolbar > button + button {
+  margin-left: 0;
+}
+.notion-sync-outcomes {
+  color: rgb(55 53 47 / 70%);
+}

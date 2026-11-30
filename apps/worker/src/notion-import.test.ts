@@ -121,3 +121,25 @@ describe('import retries', () => {
     expect(isTransientNotionError(new Error('其他'))).toBe(false);
   });
 });
+
+describe('sync change detection', () => {
+  it('compares Notion edit times exactly once one was recorded', async () => {
+    const { editedSince } = await import('./notion-import');
+    const recorded = { since: 0, notionEditedAt: '2026-11-29T10:05:00.000Z' };
+    expect(editedSince({ last_edited_time: '2026-11-29T10:05:00.000Z' }, recorded)).toBe(false);
+    expect(editedSince({ last_edited_time: '2026-11-29T10:06:00.000Z' }, recorded)).toBe(true);
+  });
+
+  it('allows a minute of slack for imports made before edit times were recorded', async () => {
+    const { editedSince } = await import('./notion-import');
+    const importedAt = Date.parse('2026-11-29T10:05:40.000Z');
+    // Notion rounds to the minute: an edit at 10:05:20 reads 10:05:00.
+    expect(
+      editedSince({ last_edited_time: '2026-11-29T10:05:00.000Z' }, { since: importedAt }),
+    ).toBe(true);
+    expect(
+      editedSince({ last_edited_time: '2026-11-29T09:00:00.000Z' }, { since: importedAt }),
+    ).toBe(false);
+    expect(editedSince({}, { since: importedAt })).toBe(true);
+  });
+});
