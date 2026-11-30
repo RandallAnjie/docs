@@ -36,12 +36,18 @@ type LoadState =
   | { status: 'ready'; snapshot: DatabaseSnapshot }
   | { status: 'error'; message: string };
 
+interface PageBleed {
+  left: number;
+  right: number;
+}
+
 /**
- * How far the page's scroll area reaches past the text column on the right.
- * Inline tables and boards scroll into that space, as Notion's do.
+ * How far the page's scroll area reaches past the text column on each side.
+ * Inline tables, boards and timelines scroll across that whole width, as
+ * Notion's do.
  */
-function usePageBleed(frame: RefObject<HTMLElement | null>): number {
-  const [bleed, setBleed] = useState(0);
+function usePageBleed(frame: RefObject<HTMLElement | null>): PageBleed {
+  const [bleed, setBleed] = useState<PageBleed>({ left: 0, right: 0 });
   useLayoutEffect(() => {
     const element = frame.current;
     if (!element) return;
@@ -52,15 +58,26 @@ function usePageBleed(frame: RefObject<HTMLElement | null>): number {
     if (!scroller) return;
     const area = scroller;
     const measure = () => {
-      const right = area.getBoundingClientRect().left + area.clientWidth;
-      const next = Math.max(0, Math.floor(right - element.getBoundingClientRect().right - 24));
-      setBleed((current) => (current === next ? current : next));
+      const bounds = area.getBoundingClientRect();
+      const own = element.getBoundingClientRect();
+      const left = Math.max(0, Math.floor(own.left - bounds.left - area.clientLeft));
+      const right = Math.max(
+        0,
+        Math.floor(bounds.left + area.clientLeft + area.clientWidth - own.right),
+      );
+      setBleed((current) =>
+        current.left === left && current.right === right ? current : { left, right },
+      );
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(area);
     observer.observe(element);
-    return () => observer.disconnect();
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, [frame]);
   return bleed;
 }
@@ -72,7 +89,7 @@ function DatabaseBlockView(props: NodeViewProps) {
   const title = String(props.node.attrs.title ?? '') || '数据库';
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const frame = useRef<HTMLDivElement>(null);
-  const bleedRight = usePageBleed(frame);
+  const bleed = usePageBleed(frame);
 
   useEffect(() => {
     if (!databaseId || context?.publicView) return;
@@ -175,7 +192,12 @@ function DatabaseBlockView(props: NodeViewProps) {
       <div
         ref={frame}
         className="rdocs-database-frame"
-        style={{ '--db-bleed-right': `${bleedRight}px` } as CSSProperties}
+        style={
+          {
+            '--db-bleed-left': `${bleed.left}px`,
+            '--db-bleed-right': `${bleed.right}px`,
+          } as CSSProperties
+        }
       >
         {body}
       </div>
