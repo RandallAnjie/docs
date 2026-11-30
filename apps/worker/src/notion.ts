@@ -22,6 +22,7 @@ import {
 import {
   cancelImportJob,
   createImportJob,
+  createSyncJob,
   findImportJob,
   importJobSnapshot,
   latestImportJob,
@@ -67,6 +68,8 @@ export interface NotionDependencies {
     icon?: string | null;
     actorId: string;
   }) => Promise<Response | null>;
+  /** Keep the current content as a revision before it is overwritten (best effort). */
+  saveRevision: (input: { pageId: string; actorId: string; label: string }) => Promise<void>;
   databasesApi: (request: Request, env: Env, actor: AuthUserSummary) => Promise<Response | null>;
   /** Create rows; returns each new row's page id, in order. */
   bulkCreateRows: (
@@ -520,6 +523,18 @@ export async function handleNotionApi(
 
     if (rest === 'import-jobs' && request.method === 'POST') {
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      if (body?.mode === 'sync') {
+        // Overwrites earlier imports with what is in Notion now.
+        if (!isAdmin) return error('只有工作区所有者或管理员可以同步 Notion 更新', 403);
+        const running = await latestImportJob(env, organizationId);
+        if (running?.status === 'running') {
+          return error('已有导入正在进行，请等它完成或先取消', 409);
+        }
+        const syncId = await createSyncJob(env, { organizationId, actorId: actor.id });
+        if (!syncId) return error('还没有从 Notion 导入过内容，没有可同步的页面', 400);
+        const job = await findImportJob(env, syncId);
+        return json({ job: job ? await importJobSnapshot(env, job) : null }, { status: 201 });
+      }
       const spaceId = typeof body?.spaceId === 'string' ? body.spaceId : '';
       if (!spaceId || spaceId.length > 100) return error('请选择导入到哪个空间', 400);
       const space = await requireSpaceAction(env, spaceId, actor.id, 'create_child');

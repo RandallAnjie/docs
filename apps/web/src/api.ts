@@ -1939,6 +1939,8 @@ export interface NotionTreeEntry {
 export interface NotionImportJob {
   id: string;
   status: 'running' | 'completed' | 'cancelled';
+  mode: 'import' | 'sync';
+  outcomes: { created: number; updated: number; unchanged: number; deletedInNotion: number };
   spaceId: string;
   total: number;
   done: number;
@@ -1964,6 +1966,14 @@ export function startNotionImport(
   return request(notionPath(organizationId, '/import-jobs'), {
     method: 'POST',
     body: JSON.stringify(input),
+  });
+}
+
+/** Overwrite earlier imports with what changed in Notion since, and import what is new. */
+export function startNotionSync(organizationId: string): Promise<{ job: NotionImportJob | null }> {
+  return request(notionPath(organizationId, '/import-jobs'), {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'sync' }),
   });
 }
 

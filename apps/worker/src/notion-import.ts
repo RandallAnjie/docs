@@ -32,7 +32,19 @@ import {
  *   rows      → one batch of rows (Notion pages) from a database query
  *   row       → a row's own body, written into the row's Rdocs page
  */
-export type ImportItemKind = 'page' | 'database' | 'rows' | 'row';
+export type ImportItemKind =
+  | 'page'
+  | 'database'
+  | 'rows'
+  | 'row'
+  // Syncing changes into what an earlier import created:
+  | 'sync_page'
+  | 'sync_database'
+  | 'sync_rows'
+  | 'sync_row';
+
+/** What processing an item did (shown as counts in a sync). */
+export type ItemOutcome = 'created' | 'updated' | 'unchanged' | 'deleted_in_notion';
 
 const STEP_BUDGET_MS = 20_000;
 const STALE_WORK_MS = 2 * 60_000;
@@ -56,6 +68,7 @@ export interface ImportJobRow {
   organization_id: string;
   space_id: string;
   status: 'running' | 'completed' | 'cancelled';
+  mode?: 'import' | 'sync';
   total: number;
   done: number;
   failed: number;
@@ -268,7 +281,7 @@ export async function latestImportJob(
 }
 
 export async function importJobSnapshot(env: Env, job: ImportJobRow) {
-  const [failures, roots, working, waiting] = await Promise.all([
+  const [failures, roots, working, waiting, outcomes] = await Promise.all([
     env.DB.prepare(
       `SELECT kind, title, error_message FROM notion_import_items
         WHERE job_id = ? AND status = 'failed' ORDER BY seq DESC LIMIT 30`,
@@ -296,7 +309,15 @@ export async function importJobSnapshot(env: Env, job: ImportJobRow) {
     )
       .bind(Date.now(), Date.now(), job.id)
       .first<{ next_retry: number | null; ready: number | null; delayed: number | null }>(),
+    env.DB.prepare(
+      `SELECT outcome, COUNT(*) AS count FROM notion_import_items
+        WHERE job_id = ? AND outcome IS NOT NULL GROUP BY outcome`,
+    )
+      .bind(job.id)
+      .all<{ outcome: ItemOutcome; count: number }>(),
   ]);
+  const outcomeCount = (name: ItemOutcome) =>
+    Number(outcomes.results.find((row) => row.outcome === name)?.count ?? 0);
   const delayed = Number(waiting?.delayed ?? 0);
   const retryInMs =
     job.status === 'running' && !Number(waiting?.ready ?? 0) && delayed && waiting?.next_retry
@@ -305,6 +326,13 @@ export async function importJobSnapshot(env: Env, job: ImportJobRow) {
   return {
     id: job.id,
     status: job.status,
+    mode: job.mode ?? 'import',
+    outcomes: {
+      created: outcomeCount('created'),
+      updated: outcomeCount('updated'),
+      unchanged: outcomeCount('unchanged'),
+      deletedInNotion: outcomeCount('deleted_in_notion'),
+    },
     spaceId: job.space_id,
     total: Number(job.total),
     done: Number(job.done),
@@ -385,6 +413,55 @@ async function claimNext(env: Env, jobId: string): Promise<ImportItemRow | null>
   )
     .bind(Date.now(), jobId, Date.now())
     .first<ImportItemRow>();
+}
+
+/**
+ * Rdocs pages that earlier imports or syncs made for these Notion ids (by
+ * kind), skipping pages deleted since. D1 binds at most 100 values.
+ */
+async function knownPages(
+  env: Env,
+  organizationId: string,
+  notionIds: readonly string[],
+  options: { includeFailed?: Set<string> } = {},
+): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  for (let start = 0; start < notionIds.length; start += 80) {
+    const chunk = notionIds.slice(start, start + 80);
+    const rows = await env.DB.prepare(
+      `SELECT i.notion_id, i.kind, i.page_id, i.status
+         FROM notion_import_items i
+         JOIN notion_import_jobs j ON j.id = i.job_id
+         JOIN pages p ON p.id = i.page_id AND p.deleted_at IS NULL
+        WHERE j.organization_id = ? AND i.status IN ('done', 'failed')
+          AND i.notion_id IN (${chunk.map(() => '?').join(', ')})
+        ORDER BY i.status = 'done'`,
+    )
+      .bind(organizationId, ...chunk)
+      .all<{ notion_id: string; kind: string; page_id: string; status: string }>();
+    // Done items win over failed ones (they come last). Failed ones — their
+    // placeholder pages — are only returned when asked for, and marked.
+    for (const row of rows.results) {
+      const key = `${row.kind.replace(/^sync_/, '')}:${row.notion_id}`;
+      if (row.status === 'failed') {
+        if (!options.includeFailed) continue;
+        options.includeFailed.add(key);
+      } else {
+        options.includeFailed?.delete(key);
+      }
+      found.set(key, row.page_id);
+    }
+  }
+  return found;
+}
+
+/** New pages go into their parent's space (a sync can touch several spaces). */
+async function spaceFor(context: StepContext, parentPageId: string | null): Promise<string> {
+  if (!parentPageId) return context.job.space_id;
+  const parent = await context.env.DB.prepare('SELECT space_id FROM pages WHERE id = ?')
+    .bind(parentPageId)
+    .first<{ space_id: string }>();
+  return parent?.space_id ?? context.job.space_id;
 }
 
 /** Queue items; an item already queued keeps its page (and gains a parent if it had none). */
@@ -556,19 +633,41 @@ async function bodyMarkdown(
   context: StepContext,
   notionPageId: string,
   pageId: string,
-): Promise<{ markdown: string; files: CopiedFile[] }> {
+): Promise<{ markdown: string; files: CopiedFile[]; blockCount: number }> {
   const budget = { left: MAX_BLOCKS_PER_PAGE };
   const blocks = await blockChildren(context.token, notionPageId, 0, budget);
   const children = notionChildEntries(blocks);
+  // In a sync, children imported before keep their pages; only new ones are imported.
+  const failedBefore = new Set<string>();
+  const known =
+    context.job.mode === 'sync'
+      ? await knownPages(
+          context.env,
+          context.job.organization_id,
+          children.map((child) => child.id),
+          { includeFailed: failedBefore },
+        )
+      : new Map<string, string>();
   const queued = await enqueue(
     context,
-    children.map((child) => ({
-      notionId: child.id,
-      kind: child.kind,
-      title: child.title,
-      parentPageId: pageId,
-    })),
+    children
+      .filter((child) => {
+        const key = `${child.kind}:${child.id}`;
+        return !known.has(key) || failedBefore.has(key);
+      })
+      .map((child) => {
+        const key = `${child.kind}:${child.id}`;
+        return {
+          notionId: child.id,
+          kind: child.kind,
+          title: child.title,
+          parentPageId: pageId,
+          // Something that failed before is retried in its placeholder page.
+          ...(failedBefore.has(key) ? { pageId: known.get(key)! } : {}),
+        };
+      }),
   );
+  for (const [key, value] of known) queued.set(key, value);
   const childPages = new Map<string, { pageId: string; title: string }>();
   for (const child of children) {
     const target = queued.get(`${child.kind}:${child.id}`);
@@ -582,12 +681,14 @@ async function bodyMarkdown(
         ? `${markdown}\n\n> 内容较长，只导入了前 ${MAX_BLOCKS_PER_PAGE} 个块。`
         : markdown,
     files: copied,
+    blockCount: blocks.length,
   };
 }
 
 async function processPage(context: StepContext, item: ImportItemRow): Promise<void> {
   const page = await notionRequest(context.token, `/pages/${item.notion_id}`);
   if (page.archived === true || page.in_trash === true) return;
+  await rememberNotionEdit(context.env, item.id, page);
   const title = notionTitle(page) || item.title || '未命名页面';
   const { markdown, files } = await bodyMarkdown(context, item.notion_id, item.page_id);
   if (await pageExists(context, item.page_id)) {
@@ -603,7 +704,7 @@ async function processPage(context: StepContext, item: ImportItemRow): Promise<v
   } else {
     const created = await context.deps.createMarkdownPage({
       actorId: context.actor.id,
-      spaceId: context.job.space_id,
+      spaceId: await spaceFor(context, item.parent_page_id),
       title,
       markdown,
       id: item.page_id,
@@ -634,10 +735,11 @@ async function databaseCall(
   context: StepContext,
   path: string,
   body: unknown,
+  method = 'POST',
 ): Promise<Record<string, unknown>> {
   const response = await context.deps.databasesApi(
     new Request(`https://rdocs.internal${path}`, {
-      method: 'POST',
+      method,
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     }),
@@ -668,13 +770,14 @@ async function processDatabase(context: StepContext, item: ImportItemRow): Promi
     }
     throw reason;
   }
+  await rememberNotionEdit(context.env, item.id, database);
   const title = notionTitle(database) || item.title || '未命名数据库';
   const plan = planRdocsProperties(notionDatabaseSchema(database));
   const titlePlan = plan.find((entry) => entry.type === 'title');
   if (!(await pageExists(context, item.page_id))) {
     const created = await context.deps.createMarkdownPage({
       actorId: context.actor.id,
-      spaceId: context.job.space_id,
+      spaceId: await spaceFor(context, item.parent_page_id),
       title,
       markdown: '',
       id: item.page_id,
@@ -764,6 +867,7 @@ async function processRows(context: StepContext, item: ImportItemRow): Promise<v
       title: notionTitle(entry) || '未命名',
       parentPageId: item.parent_page_id,
       pageId: pageIds[index]!,
+      state: { notionEditedAt: String(entry.last_edited_time ?? '') },
     })),
     ...next,
   ]);
@@ -781,6 +885,399 @@ async function processRow(context: StepContext, item: ImportItemRow): Promise<vo
   await recordAttachments(context, item.page_id, files);
 }
 
+// ── Syncing changes into earlier imports ─────────────────────────────────
+
+/** Notion rounds edit times to the minute: anything edited around the last sync counts. */
+const EDIT_TIME_SLACK_MS = 60_000;
+
+interface SyncState {
+  since: number;
+  /** Notion's own last edit time when we last read it (exact comparison). */
+  notionEditedAt?: string | null;
+}
+
+/** Whether Notion changed this since we last read it. */
+export function editedSince(object: NotionObject, state: SyncState): boolean {
+  const current = String(object.last_edited_time ?? '');
+  const edited = Date.parse(current);
+  if (!Number.isFinite(edited)) return true;
+  if (state.notionEditedAt) return edited > Date.parse(state.notionEditedAt);
+  // Imports made before edit times were recorded: Notion rounds them to the
+  // minute, so anything edited around that import counts as changed.
+  return edited >= state.since - EDIT_TIME_SLACK_MS;
+}
+
+/** Remember the edit time Notion reported for an item, for the next sync. */
+async function rememberNotionEdit(env: Env, itemId: string, object: NotionObject): Promise<void> {
+  if (typeof object.last_edited_time !== 'string') return;
+  await env.DB.prepare(
+    `UPDATE notion_import_items
+        SET state_json = json_set(COALESCE(state_json, '{}'), '$.notionEditedAt', ?)
+      WHERE id = ?`,
+  )
+    .bind(object.last_edited_time, itemId)
+    .run();
+}
+
+/** Latest recorded Notion edit time per Notion id (from earlier imports and syncs). */
+async function recordedEdits(
+  env: Env,
+  organizationId: string,
+  notionIds: readonly string[],
+): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  for (let start = 0; start < notionIds.length; start += 80) {
+    const chunk = notionIds.slice(start, start + 80);
+    const rows = await env.DB.prepare(
+      `SELECT i.notion_id, json_extract(i.state_json, '$.notionEditedAt') AS edited
+         FROM notion_import_items i
+         JOIN notion_import_jobs j ON j.id = i.job_id
+        WHERE j.organization_id = ? AND i.status = 'done'
+          AND json_extract(i.state_json, '$.notionEditedAt') IS NOT NULL
+          AND i.notion_id IN (${chunk.map(() => '?').join(', ')})
+        ORDER BY i.updated_at`,
+    )
+      .bind(organizationId, ...chunk)
+      .all<{ notion_id: string; edited: string }>();
+    for (const row of rows.results) found.set(row.notion_id, row.edited);
+  }
+  return found;
+}
+
+const OVERWRITE_LABEL = 'Notion 同步前自动保存';
+
+/**
+ * Start a sync: every page and database earlier imports created (and that
+ * still exist) is checked against Notion; changed ones are overwritten,
+ * new children and rows are imported.
+ */
+export async function createSyncJob(
+  env: Env,
+  input: { organizationId: string; actorId: string },
+): Promise<string | null> {
+  const known = (
+    await env.DB.prepare(
+      `SELECT i.notion_id, i.kind, i.page_id, MAX(i.updated_at) AS since,
+              MIN(i.seq) AS seq, MAX(i.title) AS title, p.space_id
+         FROM notion_import_items i
+         JOIN notion_import_jobs j ON j.id = i.job_id
+         JOIN pages p ON p.id = i.page_id AND p.deleted_at IS NULL
+        WHERE j.organization_id = ? AND i.status = 'done'
+          AND i.kind IN ('page', 'database', 'sync_page', 'sync_database')
+        GROUP BY i.notion_id, i.page_id
+        ORDER BY MIN(j.created_at), MIN(i.seq)`,
+    )
+      .bind(input.organizationId)
+      .all<{
+        notion_id: string;
+        kind: string;
+        page_id: string;
+        since: number;
+        seq: number;
+        title: string | null;
+        space_id: string;
+      }>()
+  ).results;
+  if (!known.length) return null;
+  const edits = await recordedEdits(
+    env,
+    input.organizationId,
+    known.map((item) => item.notion_id),
+  );
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO notion_import_jobs(
+         id, organization_id, space_id, status, mode, total, done, failed, next_seq,
+         created_by, created_at, updated_at
+       ) VALUES (?, ?, ?, 'running', 'sync', ?, 0, 0, ?, ?, ?, ?)`,
+    ).bind(
+      id,
+      input.organizationId,
+      known[0]!.space_id,
+      known.length,
+      known.length,
+      input.actorId,
+      now,
+      now,
+    ),
+    ...known.map((item, index) =>
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO notion_import_items(
+           id, job_id, notion_id, kind, title, parent_page_id, page_id, seq, state_json,
+           status, updated_at
+         ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, 'pending', ?)`,
+      ).bind(
+        crypto.randomUUID(),
+        id,
+        item.notion_id,
+        item.kind.endsWith('database') ? 'sync_database' : 'sync_page',
+        item.title,
+        item.page_id,
+        index,
+        JSON.stringify({
+          since: Number(item.since),
+          notionEditedAt: edits.get(item.notion_id) ?? null,
+        } satisfies SyncState),
+        now,
+      ),
+    ),
+  ]);
+  return id;
+}
+
+async function processSyncPage(context: StepContext, item: ImportItemRow): Promise<ItemOutcome> {
+  const state = JSON.parse(item.state_json ?? '{}') as SyncState;
+  let page: NotionObject;
+  try {
+    page = await notionRequest(context.token, `/pages/${item.notion_id}`);
+  } catch (reason) {
+    if (reason instanceof NotionError && reason.status === 404) return 'deleted_in_notion';
+    throw reason;
+  }
+  if (page.archived === true || page.in_trash === true) return 'deleted_in_notion';
+  await rememberNotionEdit(context.env, item.id, page);
+  if (!editedSince(page, state)) return 'unchanged';
+  const title = notionTitle(page) || item.title || '未命名页面';
+  const { markdown, files } = await bodyMarkdown(context, item.notion_id, item.page_id);
+  await context.deps.saveRevision({
+    pageId: item.page_id,
+    actorId: context.actor.id,
+    label: OVERWRITE_LABEL,
+  });
+  const failed = await context.deps.replacePageContent({
+    pageId: item.page_id,
+    markdown,
+    title,
+    icon: emojiIcon(page),
+    actorId: context.actor.id,
+  });
+  if (failed) throw new NotionError(await responseError(failed), 400);
+  await recordAttachments(context, item.page_id, files);
+  return 'updated';
+}
+
+interface SyncRowsState extends SyncState {
+  databaseId: string;
+  propertyIds: Record<string, string>;
+  cursor: string | null;
+}
+
+async function processSyncDatabase(
+  context: StepContext,
+  item: ImportItemRow,
+): Promise<ItemOutcome> {
+  const { since } = JSON.parse(item.state_json ?? '{}') as SyncState;
+  let database: NotionObject;
+  try {
+    database = await notionRequest(context.token, `/databases/${item.notion_id}`);
+  } catch (reason) {
+    if (reason instanceof NotionError && reason.status === 404) return 'deleted_in_notion';
+    throw reason;
+  }
+  if (database.archived === true || database.in_trash === true) return 'deleted_in_notion';
+  await rememberNotionEdit(context.env, item.id, database);
+  const rdocs = await context.env.DB.prepare('SELECT id FROM databases WHERE page_id = ?')
+    .bind(item.page_id)
+    .first<{ id: string }>();
+  if (!rdocs) throw new NotionError('Rdocs 中找不到这个数据库', 404);
+  const existing = (
+    await context.env.DB.prepare(
+      'SELECT id, name, type FROM database_properties WHERE database_id = ?',
+    )
+      .bind(rdocs.id)
+      .all<{ id: string; name: string; type: string }>()
+  ).results;
+  const byName = new Map(existing.map((property) => [property.name, property.id]));
+  const titleId = existing.find((property) => property.type === 'title')?.id;
+  const propertyIds: Record<string, string> = {};
+  let changed = false;
+  for (const entry of planRdocsProperties(notionDatabaseSchema(database))) {
+    if (entry.type === 'title') {
+      if (titleId) propertyIds[entry.notionName] = titleId;
+      continue;
+    }
+    const current = byName.get(entry.name);
+    if (current) {
+      propertyIds[entry.notionName] = current;
+      continue;
+    }
+    // A field added in Notion since the import.
+    const property = await databaseCall(context, `/api/databases/${rdocs.id}/properties`, {
+      name: entry.name,
+      type: entry.type,
+      config: entry.config,
+    });
+    propertyIds[entry.notionName] = String((property.property as { id: string }).id);
+    changed = true;
+  }
+  const title = notionTitle(database);
+  if (title && title !== item.title) {
+    await databaseCall(context, `/api/databases/${rdocs.id}`, { title }, 'PATCH').catch(
+      () => undefined,
+    );
+    changed = true;
+  }
+  await enqueue(context, [
+    {
+      notionId: `${item.notion_id}:sync`,
+      kind: 'sync_rows',
+      title: `${title || item.title || '数据库'} 的记录`,
+      parentPageId: item.page_id,
+      state: { since, databaseId: rdocs.id, propertyIds, cursor: null } satisfies SyncRowsState,
+    },
+  ]);
+  return changed ? 'updated' : 'unchanged';
+}
+
+function rowValues(
+  entry: NotionObject,
+  propertyIds: Record<string, string>,
+  keepEmpty: boolean,
+): Record<string, JsonValue> {
+  const values: Record<string, JsonValue> = {};
+  for (const [notionName, raw] of Object.entries(record(entry.properties))) {
+    const propertyId = propertyIds[notionName];
+    if (!propertyId) continue;
+    const value = notionValueToRdocs(raw);
+    const empty = value === null || value === '' || (Array.isArray(value) && !value.length);
+    if (empty && !keepEmpty) continue;
+    values[propertyId] = empty ? null : value;
+  }
+  return values;
+}
+
+/** One batch of rows edited in Notion since the last sync: update known rows, add new ones. */
+async function processSyncRows(context: StepContext, item: ImportItemRow): Promise<void> {
+  const state = JSON.parse(item.state_json ?? '{}') as SyncRowsState;
+  const notionDatabaseId = item.notion_id.split(':')[0]!;
+  const result = await notionRequest<{
+    results: NotionObject[];
+    has_more: boolean;
+    next_cursor: string | null;
+  }>(context.token, `/databases/${notionDatabaseId}/query`, {
+    method: 'POST',
+    body: {
+      page_size: ROW_BATCH,
+      filter: {
+        timestamp: 'last_edited_time',
+        last_edited_time: {
+          on_or_after: new Date(state.since - EDIT_TIME_SLACK_MS).toISOString(),
+        },
+      },
+      ...(state.cursor ? { start_cursor: state.cursor } : {}),
+    },
+  });
+  const entries = result.results.filter((entry) => entry.archived !== true);
+  const known = await knownPages(
+    context.env,
+    context.job.organization_id,
+    entries.map((entry) => String(entry.id)),
+  );
+  const edits = await recordedEdits(
+    context.env,
+    context.job.organization_id,
+    entries.map((entry) => String(entry.id)),
+  );
+  const fresh: NotionObject[] = [];
+  const queue: Parameters<typeof enqueue>[1][number][] = [];
+  for (const entry of entries) {
+    const pageId = known.get(`row:${String(entry.id)}`);
+    if (!pageId) {
+      fresh.push(entry);
+      continue;
+    }
+    const rowState: SyncState = {
+      since: state.since,
+      notionEditedAt: edits.get(String(entry.id)) ?? null,
+    };
+    if (!editedSince(entry, rowState)) continue;
+    const row = await context.env.DB.prepare('SELECT id FROM database_rows WHERE page_id = ?')
+      .bind(pageId)
+      .first<{ id: string }>();
+    if (!row) continue;
+    const values = rowValues(entry, state.propertyIds, true);
+    if (Object.keys(values).length) {
+      await databaseCall(
+        context,
+        `/api/databases/${state.databaseId}/rows/${row.id}`,
+        { values },
+        'PATCH',
+      );
+    }
+    queue.push({
+      notionId: String(entry.id),
+      kind: 'sync_row',
+      title: notionTitle(entry) || '未命名',
+      parentPageId: item.parent_page_id,
+      pageId,
+      state: {
+        since: state.since,
+        notionEditedAt: String(entry.last_edited_time ?? ''),
+      } satisfies SyncState,
+    });
+  }
+  // Rows added in Notion since the import.
+  if (fresh.length) {
+    const pageIds = await context.deps.bulkCreateRows(
+      context.env,
+      state.databaseId,
+      context.actor,
+      fresh.map((entry) => rowValues(entry, state.propertyIds, false)),
+    );
+    fresh.forEach((entry, index) =>
+      queue.push({
+        notionId: String(entry.id),
+        kind: 'row',
+        title: notionTitle(entry) || '未命名',
+        parentPageId: item.parent_page_id,
+        pageId: pageIds[index]!,
+        state: { notionEditedAt: String(entry.last_edited_time ?? '') },
+      }),
+    );
+  }
+  if (result.has_more && result.next_cursor) {
+    queue.push({
+      notionId: `${notionDatabaseId}:sync:${result.next_cursor}`,
+      kind: 'sync_rows',
+      title: item.title ?? '记录',
+      parentPageId: item.parent_page_id,
+      state: { ...state, cursor: result.next_cursor },
+    });
+  }
+  await enqueue(context, queue);
+}
+
+/** A row edited in Notion: its fields were updated with the batch; now its body. */
+async function processSyncRow(context: StepContext, item: ImportItemRow): Promise<ItemOutcome> {
+  const { markdown, files, blockCount } = await bodyMarkdown(context, item.notion_id, item.page_id);
+  // Never opened in Rdocs: write the body directly (nothing to overwrite).
+  const written = await context.deps.writePageContent({
+    pageId: item.page_id,
+    markdown,
+    actorId: context.actor.id,
+  });
+  if (written && written.status !== 409) throw new NotionError(await responseError(written), 400);
+  if (written) {
+    if (!blockCount && !markdown.trim()) return 'updated';
+    await context.deps.saveRevision({
+      pageId: item.page_id,
+      actorId: context.actor.id,
+      label: OVERWRITE_LABEL,
+    });
+    const failed = await context.deps.replacePageContent({
+      pageId: item.page_id,
+      markdown,
+      title: '',
+      actorId: context.actor.id,
+    });
+    if (failed) throw new NotionError(await responseError(failed), 400);
+  }
+  await recordAttachments(context, item.page_id, files);
+  return 'updated';
+}
+
 /**
  * A page or database that could not be imported still gets its place in the
  * tree (other imported pages may link to it), explaining what went wrong.
@@ -796,7 +1293,7 @@ async function placeholderPage(
   if (exists) return;
   await context.deps.createMarkdownPage({
     actorId: context.actor.id,
-    spaceId: context.job.space_id,
+    spaceId: await spaceFor(context, item.parent_page_id),
     title: item.title || '未能导入的内容',
     markdown: `> [!NOTE] ⚠️ 未能从 Notion 导入：${message}`,
     id: item.page_id,
@@ -806,16 +1303,29 @@ async function placeholderPage(
   });
 }
 
-async function processItem(context: StepContext, item: ImportItemRow): Promise<void> {
+async function processItem(context: StepContext, item: ImportItemRow): Promise<ItemOutcome | null> {
   switch (item.kind) {
     case 'page':
-      return processPage(context, item);
+      await processPage(context, item);
+      return 'created';
     case 'database':
-      return processDatabase(context, item);
+      await processDatabase(context, item);
+      return 'created';
     case 'rows':
-      return processRows(context, item);
+      await processRows(context, item);
+      return null;
     case 'row':
-      return processRow(context, item);
+      await processRow(context, item);
+      return 'created';
+    case 'sync_page':
+      return processSyncPage(context, item);
+    case 'sync_database':
+      return processSyncDatabase(context, item);
+    case 'sync_rows':
+      await processSyncRows(context, item);
+      return null;
+    case 'sync_row':
+      return processSyncRow(context, item);
   }
 }
 
@@ -841,8 +1351,9 @@ export async function runImportStep(
     if (!item) break;
     let status: 'done' | 'failed' = 'done';
     let message: string | null = null;
+    let outcome: ItemOutcome | null = null;
     try {
-      await processItem(context, item);
+      outcome = await processItem(context, item);
     } catch (reason) {
       message = (reason instanceof Error ? reason.message : '导入失败').slice(0, 500);
       const attempts = Number(item.attempts ?? 0);
@@ -871,8 +1382,9 @@ export async function runImportStep(
     }
     await env.DB.batch([
       env.DB.prepare(
-        `UPDATE notion_import_items SET status = ?, error_message = ?, updated_at = ? WHERE id = ?`,
-      ).bind(status, message, Date.now(), item.id),
+        `UPDATE notion_import_items
+            SET status = ?, error_message = ?, outcome = ?, updated_at = ? WHERE id = ?`,
+      ).bind(status, message, status === 'done' ? outcome : null, Date.now(), item.id),
       env.DB.prepare(
         `UPDATE notion_import_jobs SET ${status === 'done' ? 'done = done + 1' : 'failed = failed + 1'},
            updated_at = ? WHERE id = ?`,
