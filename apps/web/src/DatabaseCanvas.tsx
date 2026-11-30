@@ -2048,7 +2048,10 @@ function TableDatabaseView({
         void pasteGrid(text);
       }}
     >
-      <table className="database-table database-table-grid" style={{ width: tableWidth }}>
+      <table
+        className={`database-table database-table-grid${frozenIndex >= 0 ? ' has-frozen' : ''}`}
+        style={{ width: tableWidth }}
+      >
         <thead>
           <tr>
             <th className="database-col-check">

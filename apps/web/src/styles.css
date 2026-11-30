@@ -15909,10 +15909,13 @@ button.page-icon-display:hover {
   opacity: 1;
 }
 
-/* ══ Databases laid out like Notion: row handles live in the page margin ══ */
-/* Full-page database: 96px side margins; the row checkbox column sits in the
-   left one, and the table scrolls sideways out to the page's right edge. */
+/* ══ Databases laid out like Notion: views scroll across the whole page ═══ */
+/* Like Notion, a database view's sideways scroller spans the page from edge
+   to edge. At rest the name column lines up with the text (the row checkbox
+   column sits in the margin just left of it); scrolled, columns slide all
+   the way to the page's left edge, and wide views run out to the right one. */
 @media (min-width: 760px) {
+  /* Full-page database: 96px side margins. */
   .document-sheet.has-database {
     width: calc(100% - 192px);
     overflow-x: visible;
@@ -15920,30 +15923,35 @@ button.page-icon-display:hover {
   .document-sheet.has-database .database-table-wrap {
     width: auto;
     margin-right: -96px;
-    margin-left: -56px;
-    padding-right: 72px;
+    margin-left: -96px;
+    padding-right: 96px;
+    padding-left: 40px;
   }
   .document-sheet.has-database .database-board,
   .document-sheet.has-database .database-timeline-view {
     margin-right: -96px;
-    padding-right: 72px;
+    margin-left: -96px;
+    padding-right: 96px;
+    padding-left: 96px;
   }
-  /* Inline database: the name column lines up with the text, the checkbox
-     column hangs in the margin, and wide views run into the right margin. */
-  .document-sheet:has(.rdocs-database-block) {
-    overflow-x: visible;
-  }
-  .rdocs-database-block .database-table-wrap {
-    width: auto;
-    margin-right: calc(-1 * var(--db-bleed-right, 0px));
-    margin-left: -56px;
-    padding-right: var(--db-bleed-right, 0px);
-  }
-  .rdocs-database-block .database-board,
-  .rdocs-database-block .database-timeline-view {
-    margin-right: calc(-1 * var(--db-bleed-right, 0px));
-    padding-right: var(--db-bleed-right, 0px);
-  }
+}
+/* Inline database: the bleeds are measured per block (DatabaseBlock). */
+.document-sheet:has(.rdocs-database-block) {
+  overflow-x: visible;
+}
+.rdocs-database-block .database-table-wrap {
+  width: auto;
+  margin-right: calc(-1 * var(--db-bleed-right, 0px));
+  margin-left: calc(-1 * var(--db-bleed-left, 0px));
+  padding-right: var(--db-bleed-right, 0px);
+  padding-left: max(0px, calc(var(--db-bleed-left, 0px) - 56px));
+}
+.rdocs-database-block .database-board,
+.rdocs-database-block .database-timeline-view {
+  margin-right: calc(-1 * var(--db-bleed-right, 0px));
+  margin-left: calc(-1 * var(--db-bleed-left, 0px));
+  padding-right: var(--db-bleed-right, 0px);
+  padding-left: var(--db-bleed-left, 0px);
 }
 
 /* ══ Relations read as page links (icon + underlined title), as in Notion ══ */
@@ -15987,4 +15995,23 @@ button.page-icon-display:hover {
 .database-relation-link:hover {
   background: rgb(55 53 47 / 6%);
   border-radius: 3px;
+}
+/* Only frozen columns stick (Notion); the rest scroll out to the page edge.
+   When some do stick, the margin left of them is masked so rows scrolled
+   underneath don't show through. */
+.database-table.database-table-grid:not(.has-frozen) .database-col-check,
+.database-table.database-table-grid:not(.has-frozen) .database-col-index,
+.database-table.database-table-grid:not(.has-frozen) .database-col-title {
+  position: relative;
+  left: auto;
+}
+.database-table.database-table-grid.has-frozen .database-col-check::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 100%;
+  bottom: -1px;
+  width: 400px;
+  background: #fff;
+  pointer-events: none;
 }
