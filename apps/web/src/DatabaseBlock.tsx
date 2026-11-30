@@ -1,7 +1,16 @@
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
 import { Lock, Table2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from 'react';
 
 import type { DatabaseSnapshot } from '@rdocs/shared';
 
@@ -27,12 +36,43 @@ type LoadState =
   | { status: 'ready'; snapshot: DatabaseSnapshot }
   | { status: 'error'; message: string };
 
+/**
+ * How far the page's scroll area reaches past the text column on the right.
+ * Inline tables and boards scroll into that space, as Notion's do.
+ */
+function usePageBleed(frame: RefObject<HTMLElement | null>): number {
+  const [bleed, setBleed] = useState(0);
+  useLayoutEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    let scroller: HTMLElement | null = element.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) {
+      scroller = scroller.parentElement;
+    }
+    if (!scroller) return;
+    const area = scroller;
+    const measure = () => {
+      const right = area.getBoundingClientRect().left + area.clientWidth;
+      const next = Math.max(0, Math.floor(right - element.getBoundingClientRect().right - 24));
+      setBleed((current) => (current === next ? current : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(area);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [frame]);
+  return bleed;
+}
+
 function DatabaseBlockView(props: NodeViewProps) {
   const options = props.extension.options as DatabaseBlockOptions;
   const context = options.getContext();
   const databaseId = String(props.node.attrs.databaseId ?? '');
   const title = String(props.node.attrs.title ?? '') || '数据库';
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const frame = useRef<HTMLDivElement>(null);
+  const bleedRight = usePageBleed(frame);
 
   useEffect(() => {
     if (!databaseId || context?.publicView) return;
@@ -132,7 +172,13 @@ function DatabaseBlockView(props: NodeViewProps) {
       contentEditable={false}
       data-database-id={databaseId}
     >
-      {body}
+      <div
+        ref={frame}
+        className="rdocs-database-frame"
+        style={{ '--db-bleed-right': `${bleedRight}px` } as CSSProperties}
+      >
+        {body}
+      </div>
     </NodeViewWrapper>
   );
 }
