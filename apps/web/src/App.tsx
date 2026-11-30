@@ -2189,7 +2189,13 @@ function DocumentWorkspace({
   const [moveParentId, setMoveParentId] = useState(page.parentId ?? '');
   const [pageActionBusy, setPageActionBusy] = useState(false);
   const [pageActionError, setPageActionError] = useState<string | null>(null);
-  const [favorited, setFavorited] = useState(false);
+  const [favoritePages, setFavoritePages] = useState<PageSummary[]>([]);
+  const [openFavoriteIds, setOpenFavoriteIds] = useState<ReadonlySet<string>>(() => new Set());
+  const favoritedPageIds = useMemo(
+    () => new Set(favoritePages.map((item) => item.id)),
+    [favoritePages],
+  );
+  const favorited = favoritedPageIds.has(page.id);
   const [discoveryTab, setDiscoveryTab] = useState<DiscoveryTab | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
     readSidebarCollapsed(window.localStorage),
@@ -2248,6 +2254,27 @@ function DocumentWorkspace({
       : (pages.find((candidate) => candidate.id === requestedPageId) ?? page);
   const headerPage = isSwitching ? previewPage : page;
   const pageTree = useMemo(() => buildPageTree(pages), [pages]);
+  // Favorites show their own sub-pages too, closed until opened (Notion's 收藏 section).
+  const favoriteTree = useMemo(() => {
+    const nodes = new Map<string, PageTreeNode>();
+    const visit = (list: PageTreeNode[]) =>
+      list.forEach((node) => {
+        nodes.set(node.id, node);
+        visit(node.children);
+      });
+    visit(pageTree);
+    return favoritePages.map((item) => nodes.get(item.id) ?? { ...item, children: [] });
+  }, [favoritePages, pageTree]);
+  const favoriteCollapsedIds = useMemo(() => {
+    const collapsed = new Set<string>();
+    const visit = (list: PageTreeNode[]) =>
+      list.forEach((node) => {
+        if (!openFavoriteIds.has(node.id)) collapsed.add(node.id);
+        visit(node.children);
+      });
+    visit(favoriteTree);
+    return collapsed;
+  }, [favoriteTree, openFavoriteIds]);
   const breadcrumbItems = useMemo(
     () => pageBreadcrumbItems(headerPage.id, pages),
     [headerPage.id, pages],
@@ -2347,19 +2374,30 @@ function DocumentWorkspace({
 
   useEffect(() => {
     if (!onLogout || renewTicket) {
-      setFavorited(false);
+      setFavoritePages([]);
       return;
     }
     let active = true;
     listFavoritePages(page.organizationId)
       .then((result) => {
-        if (active) setFavorited(result.pages.some((item) => item.page.id === page.id));
+        if (active) setFavoritePages(result.pages.map((item) => item.page));
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [onLogout, page.id, page.organizationId, renewTicket]);
+  }, [onLogout, page.organizationId, renewTicket]);
+
+  const toggleFavorite = (pageId: string, next: boolean) => {
+    const target = pages.find((item) => item.id === pageId) ?? (pageId === page.id ? page : null);
+    const apply = (favorite: boolean) =>
+      setFavoritePages((current) => {
+        const rest = current.filter((item) => item.id !== pageId);
+        return favorite && target ? [target, ...rest] : rest;
+      });
+    apply(next);
+    void setPageFavorite(pageId, next).catch(() => apply(!next));
+  };
 
   useEffect(() => {
     const media = window.matchMedia(DESKTOP_SIDEBAR_QUERY);
@@ -3083,6 +3121,32 @@ function DocumentWorkspace({
           </div>
         ) : null}
         <nav className="sidebar-nav" ref={sidebarNavigation}>
+          {favoriteTree.length ? (
+            <>
+              <div className="sidebar-section-heading">
+                <p>收藏</p>
+              </div>
+              <PageTree
+                nodes={favoriteTree}
+                activePageId={requestedPageId}
+                collapsedPageIds={favoriteCollapsedIds}
+                creatingUnder={creatingUnder}
+                onToggle={(pageId) =>
+                  setOpenFavoriteIds((current) => {
+                    const next = new Set(current);
+                    if (next.has(pageId)) next.delete(pageId);
+                    else next.add(pageId);
+                    return next;
+                  })
+                }
+                onCreateChild={(parentId) => void createAndOpenPage(parentId)}
+                onPrefetch={(pageId) => prefetchPageOpen(pageId, identity)}
+                canCreate={canEditStructure}
+                favoritedPageIds={favoritedPageIds}
+                onFavorite={toggleFavorite}
+              />
+            </>
+          ) : null}
           <div className="sidebar-section-heading">
             <p>{activeSpace?.name ?? (renewTicket ? '页面' : '团队空间')}</p>
             {canEditStructure ? (
@@ -3109,13 +3173,8 @@ function DocumentWorkspace({
             onPrefetch={(pageId) => prefetchPageOpen(pageId, identity)}
             canCreate={canEditStructure}
             onMove={canEditStructure ? dropPageInTree : undefined}
-            favoritedPageIds={favorited ? new Set([page.id]) : undefined}
-            onFavorite={(pageId, next) => {
-              if (pageId === page.id) setFavorited(next);
-              void setPageFavorite(pageId, next).catch(() => {
-                if (pageId === page.id) setFavorited(!next);
-              });
-            }}
+            favoritedPageIds={favoritedPageIds}
+            onFavorite={toggleFavorite}
             onDelete={(pageId) => {
               if (pageId === page.id) {
                 void removeCurrentPage();
@@ -3241,11 +3300,7 @@ function DocumentWorkspace({
                 aria-pressed={favorited}
                 aria-label={favorited ? '取消收藏' : '收藏页面'}
                 title={favorited ? '取消收藏' : '收藏'}
-                onClick={() => {
-                  const next = !favorited;
-                  setFavorited(next);
-                  void setPageFavorite(page.id, next).catch(() => setFavorited(!next));
-                }}
+                onClick={() => toggleFavorite(page.id, !favorited)}
               >
                 <Star size={16} fill={favorited ? 'currentColor' : 'none'} />
               </button>
@@ -3982,7 +4037,9 @@ function PageTreeItem({
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const hasChildren = node.children.length > 0;
-  const collapsed = collapsedPageIds.has(node.id);
+  // Pages without sub-pages start closed; opening one shows "内部无页面" as in Notion.
+  const [emptyOpen, setEmptyOpen] = useState(false);
+  const collapsed = hasChildren ? collapsedPageIds.has(node.id) : !emptyOpen;
   const active = node.id === activePageId;
   const favorited = favoritedPageIds?.has(node.id) ?? false;
   const drag = useContext(PageTreeDragContext);
@@ -4010,8 +4067,9 @@ function PageTreeItem({
     ? {
         draggable: true,
         onDragStart: (event: ReactDragEvent<HTMLDivElement>) => {
-          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.effectAllowed = 'copyMove';
           event.dataTransfer.setData('application/x-rdocs-page', node.id);
+          event.dataTransfer.setData('application/x-rdocs-page-title', node.title || '无标题');
           event.dataTransfer.setData(
             'text/uri-list',
             `${window.location.origin}/p/${encodeURIComponent(node.id)}`,
@@ -4076,16 +4134,13 @@ function PageTreeItem({
         {...dragProps}
       >
         <button
-          className={`page-tree-toggle ${hasChildren ? '' : 'placeholder'}`}
+          className="page-tree-toggle"
           type="button"
-          aria-label={
-            hasChildren ? (collapsed ? `展开${node.title}` : `收起${node.title}`) : undefined
-          }
-          aria-expanded={hasChildren ? !collapsed : undefined}
-          disabled={!hasChildren}
-          onClick={() => onToggle(node.id)}
+          aria-label={collapsed ? `展开${node.title}` : `收起${node.title}`}
+          aria-expanded={!collapsed}
+          onClick={() => (hasChildren ? onToggle(node.id) : setEmptyOpen((open) => !open))}
         >
-          {hasChildren && (collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />)}
+          {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
         </button>
         <a
           href={`/p/${encodeURIComponent(node.id)}`}
@@ -4093,8 +4148,8 @@ function PageTreeItem({
           onPointerEnter={() => onPrefetch?.(node.id)}
           onPointerDown={() => onPrefetch?.(node.id)}
         >
-          {node.icon ? <span className="page-tree-icon">{node.icon}</span> : <FileText size={14} />}
-          <span>{node.title || '无标题'}</span>
+          <span className="page-tree-icon">{node.icon || <FileText size={16} />}</span>
+          <span className="page-tree-title">{node.title || '无标题'}</span>
         </a>
         <span className="page-tree-row-actions" ref={menu}>
           {canCreate ? (
@@ -4179,6 +4234,11 @@ function PageTreeItem({
           onDelete={onDelete}
           depth={depth + 1}
         />
+      ) : null}
+      {!hasChildren && !collapsed ? (
+        <p className="page-tree-no-children" style={{ '--tree-depth': depth + 1 } as CSSProperties}>
+          内部无页面
+        </p>
       ) : null}
     </li>
   );
@@ -4603,6 +4663,23 @@ function CollaborativeEditor({
       },
       handleDrop: (view, event) => {
         if (event.target instanceof Element && event.target.closest('[data-rdocs-synced-block]')) {
+          return true;
+        }
+        const droppedPageId = event.dataTransfer?.getData('application/x-rdocs-page');
+        if (droppedPageId && view.editable) {
+          // A page dragged in from the sidebar becomes a link to it, as in Notion.
+          event.preventDefault();
+          const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
+          const $pos = view.state.doc.resolve(coords?.pos ?? view.state.selection.from);
+          const at = $pos.depth > 0 ? $pos.after(1) : $pos.pos;
+          const linkType = view.state.schema.nodes.pageLink;
+          if (!linkType || droppedPageId === pageId) return true;
+          const title = event.dataTransfer?.getData('application/x-rdocs-page-title') || '关联页面';
+          view.dispatch(
+            view.state.tr
+              .insert(at, linkType.create({ pageId: droppedPageId, title }))
+              .scrollIntoView(),
+          );
           return true;
         }
         const files = filesFromDataTransfer(event.dataTransfer);
