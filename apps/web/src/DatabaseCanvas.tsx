@@ -151,6 +151,7 @@ import {
 } from './database-view';
 import { DatabaseAutomationDialog } from './AutomationBuilder';
 import { Floating } from './floating';
+import { navigateToPage } from './navigation';
 import { useDismissable } from './dismissable';
 import { matchesMediaQuery } from './sidebar-chrome';
 import { DatabaseFilterPanel, DatabaseSortPanel } from './DatabaseViewControls';
@@ -495,6 +496,7 @@ function RelationCell({
   const titles = new Map(
     (target?.rows ?? []).map((row) => [row.id, rowTitle(row, target?.properties ?? [])]),
   );
+  const rowsById = new Map((target?.rows ?? []).map((row) => [row.id, row]));
   const visibleRows = (target?.rows ?? []).filter((row) => {
     const title = titles.get(row.id) ?? '';
     return !query.trim() || title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
@@ -512,22 +514,52 @@ function RelationCell({
   };
   return (
     <div className="database-relation-cell">
-      <button
-        className="database-chip-row"
-        type="button"
-        disabled={disabled}
-        onClick={() => setOpen(true)}
+      {/* Related pages read as page links (Notion): the link opens the page,
+          the rest of the cell opens the picker. */}
+      <div
+        className={`database-chip-row database-relation-values${disabled ? ' is-readonly' : ''}`}
+        role={disabled ? undefined : 'button'}
+        tabIndex={disabled ? undefined : 0}
+        aria-label={disabled ? undefined : `编辑${property.name}`}
+        onClick={() => {
+          if (!disabled) setOpen(true);
+        }}
+        onKeyDown={(event) => {
+          if (disabled || (event.key !== 'Enter' && event.key !== ' ')) return;
+          event.preventDefault();
+          setOpen(true);
+        }}
       >
         {selected.length ? (
-          selected.map((id) => (
-            <span key={id} className="database-page-chip">
-              {titles.get(id) || '未命名'}
-            </span>
-          ))
-        ) : (
+          selected.map((id) => {
+            const row = rowsById.get(id);
+            return (
+              <a
+                key={id}
+                className="database-relation-link"
+                href={row ? `/p/${encodeURIComponent(row.pageId)}` : undefined}
+                title={titles.get(id) || '未命名'}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (!row) {
+                    event.preventDefault();
+                    return;
+                  }
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0)
+                    return;
+                  event.preventDefault();
+                  navigateToPage(row.pageId);
+                }}
+              >
+                <FileText size={14} aria-hidden="true" />
+                <span>{titles.get(id) || (loading ? '…' : '未命名')}</span>
+              </a>
+            );
+          })
+        ) : disabled ? null : (
           <span className="database-chip-empty">关联页面</span>
         )}
-      </button>
+      </div>
       {open ? (
         <DatabasePickModal
           empty={query.trim() ? '没有匹配的页面' : '目标数据库还没有记录'}
