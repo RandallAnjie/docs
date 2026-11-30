@@ -736,19 +736,21 @@ async function getPageLinkPreview(
     return error('关联页面不存在或无权查看', 404);
   }
   const details = await env.DB.prepare(
-    `SELECT s.name AS space_name, projection.normalized_body
+    `SELECT s.name AS space_name, projection.normalized_body, d.id AS database_id
        FROM pages p
        JOIN spaces s ON s.id = p.space_id
        JOIN page_search_projection projection ON projection.page_id = p.id
+       LEFT JOIN databases d ON d.page_id = p.id
       WHERE p.id = ? AND p.deleted_at IS NULL`,
   )
     .bind(targetPageId)
-    .first<{ space_name: string; normalized_body: string }>();
+    .first<{ space_name: string; normalized_body: string; database_id: string | null }>();
   if (!details) return error('关联页面不存在', 404);
   const preview: PageLinkPreview = {
     page: { ...targetAccess.page, role: targetAccess.role },
     spaceName: details.space_name,
     snippet: details.normalized_body.trim().slice(0, 180),
+    databaseId: details.database_id,
   };
   return json({ preview });
 }

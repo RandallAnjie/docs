@@ -5766,6 +5766,8 @@ function DatabaseTrashDialog({
 export interface DatabaseEmbedding {
   /** Open the database as its own page. */
   onOpenFullPage: () => void;
+  /** Replace the inline database with a link to its page (editors only). */
+  onTurnIntoPageLink?: () => void;
 }
 
 function snapshotSignature(snapshot: DatabaseSnapshot): string {
@@ -5816,11 +5818,13 @@ function EmbeddedDatabaseTitle({
   title,
   editable,
   onOpen,
+  onTurnIntoPageLink,
   onRename,
 }: {
   title: string;
   editable: boolean;
   onOpen: () => void;
+  onTurnIntoPageLink?: () => void;
   onRename: (title: string) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(title);
@@ -5861,6 +5865,16 @@ function EmbeddedDatabaseTitle({
       <button type="button" aria-label="以整页打开" title="以整页打开" onClick={onOpen}>
         <Maximize2 size={14} />
       </button>
+      {onTurnIntoPageLink ? (
+        <button
+          type="button"
+          className="database-embed-convert"
+          title="改为在页面中显示一个指向它的链接"
+          onClick={onTurnIntoPageLink}
+        >
+          <FileText size={13} /> 转为页面链接
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -6384,6 +6398,7 @@ export function DatabaseCanvas({
           title={snapshot.database.title}
           editable={editable}
           onOpen={embedded.onOpenFullPage}
+          onTurnIntoPageLink={embedded.onTurnIntoPageLink}
           onRename={async (title) => {
             const { database } = await updateDatabase(snapshot.database.id, { title });
             setSnapshot((current) => ({

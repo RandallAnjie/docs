@@ -6,7 +6,9 @@ import {
   ancestorPageIds,
   buildPageTree,
   descendantPageIds,
+  movePageInList,
   pageBreadcrumbItems,
+  pageTreeDropTarget,
 } from './page-tree';
 
 function page(id: string, parentId: string | null): PageSummary {
@@ -66,5 +68,53 @@ describe('page tree', () => {
       'leaf',
     ]);
     expect(pageBreadcrumbItems('leaf', [pages[2]!])).toEqual([{ id: 'leaf', title: 'leaf' }]);
+  });
+});
+
+describe('page tree drag and drop', () => {
+  const pages = [
+    page('a', null),
+    page('a1', 'a'),
+    page('a2', 'a'),
+    page('b', null),
+    page('c', null),
+  ];
+  const tree = buildPageTree(pages);
+  const order = (list: PageSummary[], parentId: string | null) =>
+    list.filter((item) => item.parentId === parentId).map((item) => item.id);
+
+  it('drops above, below and into a row', () => {
+    const [a, b] = tree;
+    expect(pageTreeDropTarget(b!, 'before', 'c', false)).toEqual({
+      parentId: null,
+      beforePageId: 'b',
+    });
+    expect(pageTreeDropTarget(b!, 'after', 'c', false)).toEqual({
+      parentId: null,
+      beforePageId: 'c',
+    });
+    expect(pageTreeDropTarget(b!, 'inside', 'c', false)).toEqual({
+      parentId: 'b',
+      beforePageId: null,
+    });
+    // Below an open parent means "first child".
+    expect(pageTreeDropTarget(a!, 'after', 'b', true)).toEqual({
+      parentId: 'a',
+      beforePageId: 'a1',
+    });
+    expect(pageTreeDropTarget(a!, 'after', 'b', false)).toEqual({
+      parentId: null,
+      beforePageId: 'b',
+    });
+  });
+
+  it('reorders and nests the flat list', () => {
+    const reordered = movePageInList(pages, 'c', { parentId: null, beforePageId: 'a' });
+    expect(order(reordered, null)).toEqual(['c', 'a', 'b']);
+    const nested = movePageInList(pages, 'b', { parentId: 'a', beforePageId: 'a2' });
+    expect(order(nested, 'a')).toEqual(['a1', 'b', 'a2']);
+    expect(order(nested, null)).toEqual(['a', 'c']);
+    const appended = movePageInList(pages, 'a1', { parentId: null, beforePageId: null });
+    expect(order(appended, null)).toEqual(['a', 'b', 'c', 'a1']);
   });
 });

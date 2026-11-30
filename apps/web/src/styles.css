@@ -15699,3 +15699,140 @@ button.page-icon-display:hover {
 .notion-sync-outcomes {
   color: rgb(55 53 47 / 70%);
 }
+
+/* ══ Emoji page icons are never clipped ═══════════════════════════════════ */
+.page-tree-icon,
+.notion-space-navigation .page-tree-row a span.page-tree-icon,
+.page-tree-row a span.page-tree-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  overflow: visible;
+  font-size: 15px;
+  line-height: 20px;
+  text-overflow: clip;
+}
+
+/* ══ Page links: one Notion row (icon + underlined title) ═════════════════ */
+.rdocs-page-link-block {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 1px 0;
+  border-radius: 4px;
+}
+.rdocs-page-link-block > a {
+  display: inline-flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 3px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: rgb(55 53 47);
+  text-decoration: none;
+}
+.rdocs-page-link-block > a:hover {
+  background: rgb(55 53 47 / 6%);
+}
+.rdocs-page-link-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  overflow: visible;
+  color: rgb(55 53 47 / 60%);
+  font-size: 17px;
+  line-height: 22px;
+}
+.rdocs-page-link-title {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  overflow: hidden;
+  border-bottom: 1px solid rgb(55 53 47 / 16%);
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rdocs-page-link-block.is-unavailable .rdocs-page-link-title {
+  color: rgb(55 53 47 / 45%);
+  border-bottom-style: dashed;
+}
+.rdocs-page-link-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.rdocs-page-link-block:hover .rdocs-page-link-actions,
+.rdocs-page-link-actions:focus-within {
+  opacity: 1;
+}
+.rdocs-page-link-actions button,
+.database-embed-title .database-embed-convert {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: rgb(55 53 47 / 55%);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rdocs-page-link-actions button:hover,
+.database-embed-title .database-embed-convert:hover {
+  background: rgb(55 53 47 / 8%);
+  color: rgb(55 53 47);
+}
+.database-embed-title .database-embed-convert {
+  width: auto;
+}
+
+/* ══ Sidebar drag-and-drop (Notion-style drop line / nest highlight) ═══════ */
+.page-tree-row {
+  position: relative;
+}
+.page-tree-row[draggable='true'] {
+  -webkit-user-drag: element;
+}
+.page-tree-node.is-dragging > .page-tree-row {
+  opacity: 0.4;
+}
+.page-tree-row.drop-before::before,
+.page-tree-row.drop-after::after {
+  position: absolute;
+  z-index: 2;
+  left: calc(var(--tree-depth) * 13px + 4px);
+  right: 4px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgb(35 131 226 / 70%);
+  content: '';
+  pointer-events: none;
+}
+.page-tree-row.drop-before::before {
+  top: -2px;
+}
+.page-tree-row.drop-after::after {
+  bottom: -2px;
+}
+.page-tree-row.drop-inside,
+.notion-space-navigation .page-tree-row.drop-inside {
+  background: rgb(35 131 226 / 14%);
+  box-shadow: inset 0 0 0 1px rgb(35 131 226 / 35%);
+}

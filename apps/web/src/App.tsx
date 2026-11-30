@@ -81,6 +81,8 @@ import {
 } from 'lucide-react';
 import {
   useCallback,
+  createContext,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -91,6 +93,7 @@ import {
   type CSSProperties,
   type FormEvent,
   Fragment,
+  type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
@@ -204,7 +207,11 @@ import {
   ancestorPageIds,
   buildPageTree,
   descendantPageIds,
+  movePageInList,
   pageBreadcrumbItems,
+  pageTreeDropTarget,
+  type PageTreeDropZone,
+  type PageTreeMoveTarget,
   type PageTreeNode,
 } from './page-tree';
 import {
@@ -1457,6 +1464,28 @@ function TenantHome({
                     onToggle={togglePage}
                     onCreateChild={(parentId) => void createAndOpenPage(space, parentId)}
                     canCreate={canCreate}
+                    onMove={
+                      canCreate
+                        ? (pageId, target) => {
+                            if (target.beforePageId === pageId) return;
+                            setPagesBySpace((current) => ({
+                              ...current,
+                              [space.id]: movePageInList(current[space.id] ?? [], pageId, target),
+                            }));
+                            void movePage(pageId, target)
+                              .catch((reason: unknown) =>
+                                showToast(
+                                  reason instanceof Error ? reason.message : '无法移动页面',
+                                ),
+                              )
+                              .finally(() => {
+                                void listPages(space.id).then(({ pages: fresh }) =>
+                                  setPagesBySpace((current) => ({ ...current, [space.id]: fresh })),
+                                );
+                              });
+                          }
+                        : undefined
+                    }
                   />
                   {!spacePages.length ? (
                     canCreate ? (
@@ -2804,6 +2833,32 @@ function DocumentWorkspace({
     }
   };
 
+  const dropPageInTree = useCallback(
+    (pageId: string, target: PageTreeMoveTarget) => {
+      if (target.beforePageId === pageId) return;
+      setPages((current) => movePageInList(current, pageId, target));
+      if (pageId === page.id) setPage((current) => ({ ...current, parentId: target.parentId }));
+      if (target.parentId) {
+        const parentId = target.parentId;
+        setCollapsedPageIds((current) => {
+          if (!current.has(parentId)) return current;
+          const next = new Set(current);
+          next.delete(parentId);
+          return next;
+        });
+      }
+      void movePage(pageId, target)
+        .catch((reason: unknown) => {
+          showToast(reason instanceof Error ? reason.message : '无法移动页面');
+          if (pageId === page.id) setPage((current) => ({ ...current, parentId: page.parentId }));
+        })
+        .finally(() => {
+          void listPages(page.spaceId).then(({ pages: fresh }) => setPages(fresh));
+        });
+    },
+    [page.id, page.parentId, page.spaceId],
+  );
+
   const removeCurrentPage = async () => {
     const confirmed = await confirmDialog({
       title: '移入回收站',
@@ -3053,6 +3108,7 @@ function DocumentWorkspace({
             onCreateChild={(parentId) => void createAndOpenPage(parentId)}
             onPrefetch={(pageId) => prefetchPageOpen(pageId, identity)}
             canCreate={canEditStructure}
+            onMove={canEditStructure ? dropPageInTree : undefined}
             favoritedPageIds={favorited ? new Set([page.id]) : undefined}
             onFavorite={(pageId, next) => {
               if (pageId === page.id) setFavorited(next);
@@ -3819,6 +3875,7 @@ function PageTree({
   favoritedPageIds,
   onFavorite,
   onDelete,
+  onMove,
   depth = 0,
 }: {
   nodes: PageTreeNode[];
@@ -3832,14 +3889,16 @@ function PageTree({
   favoritedPageIds?: ReadonlySet<string>;
   onFavorite?: (pageId: string, next: boolean) => void;
   onDelete?: (pageId: string) => void;
+  onMove?: (pageId: string, target: PageTreeMoveTarget) => void;
   depth?: number;
 }) {
-  return (
+  const list = (
     <ul className={depth === 0 ? 'page-tree' : 'page-tree-children'}>
-      {nodes.map((node) => (
+      {nodes.map((node, index) => (
         <PageTreeItem
           key={node.id}
           node={node}
+          nextSiblingId={nodes[index + 1]?.id ?? null}
           activePageId={activePageId}
           collapsedPageIds={collapsedPageIds}
           creatingUnder={creatingUnder}
@@ -3855,10 +3914,45 @@ function PageTree({
       ))}
     </ul>
   );
+  return depth === 0 && onMove ? (
+    <PageTreeDragProvider onMove={onMove}>{list}</PageTreeDragProvider>
+  ) : (
+    list
+  );
+}
+
+interface PageTreeDrag {
+  draggingId: string | null;
+  setDraggingId: (pageId: string | null) => void;
+  onMove: (pageId: string, target: PageTreeMoveTarget) => void;
+}
+
+const PageTreeDragContext = createContext<PageTreeDrag | null>(null);
+
+function PageTreeDragProvider({
+  onMove,
+  children,
+}: {
+  onMove: (pageId: string, target: PageTreeMoveTarget) => void;
+  children: ReactNode;
+}) {
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const value = useMemo(() => ({ draggingId, setDraggingId, onMove }), [draggingId, onMove]);
+  return <PageTreeDragContext.Provider value={value}>{children}</PageTreeDragContext.Provider>;
+}
+
+/** Top quarter drops above, bottom quarter below, the middle nests the page inside. */
+function pageTreeDropZone(row: HTMLElement, clientY: number): PageTreeDropZone {
+  const rect = row.getBoundingClientRect();
+  const offset = clientY - rect.top;
+  if (offset < rect.height * 0.25) return 'before';
+  if (offset > rect.height * 0.75) return 'after';
+  return 'inside';
 }
 
 function PageTreeItem({
   node,
+  nextSiblingId,
   activePageId,
   collapsedPageIds,
   creatingUnder,
@@ -3883,6 +3977,7 @@ function PageTreeItem({
   onFavorite?: (pageId: string, next: boolean) => void;
   onDelete?: (pageId: string) => void;
   depth: number;
+  nextSiblingId: string | null;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -3890,6 +3985,82 @@ function PageTreeItem({
   const collapsed = collapsedPageIds.has(node.id);
   const active = node.id === activePageId;
   const favorited = favoritedPageIds?.has(node.id) ?? false;
+  const drag = useContext(PageTreeDragContext);
+  const [dropZone, setDropZone] = useState<PageTreeDropZone | null>(null);
+  const expandTimer = useRef<number | null>(null);
+  const dragging = drag?.draggingId === node.id;
+
+  const clearExpandTimer = () => {
+    if (expandTimer.current !== null) window.clearTimeout(expandTimer.current);
+    expandTimer.current = null;
+  };
+  useEffect(() => clearExpandTimer, []);
+  useEffect(() => {
+    if (!drag?.draggingId) setDropZone(null);
+  }, [drag?.draggingId]);
+
+  /** A page can't be dropped onto itself or anything inside it. */
+  const acceptsDrop = (row: HTMLElement) => {
+    const draggingId = drag?.draggingId;
+    if (!draggingId) return false;
+    return !row.closest(`[data-page-tree-id="${CSS.escape(draggingId)}"]`);
+  };
+
+  const dragProps = drag
+    ? {
+        draggable: true,
+        onDragStart: (event: ReactDragEvent<HTMLDivElement>) => {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('application/x-rdocs-page', node.id);
+          event.dataTransfer.setData(
+            'text/uri-list',
+            `${window.location.origin}/p/${encodeURIComponent(node.id)}`,
+          );
+          setMenuOpen(false);
+          drag.setDraggingId(node.id);
+        },
+        onDragEnd: () => {
+          clearExpandTimer();
+          drag.setDraggingId(null);
+        },
+        onDragOver: (event: ReactDragEvent<HTMLDivElement>) => {
+          if (!acceptsDrop(event.currentTarget)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          const zone = pageTreeDropZone(event.currentTarget, event.clientY);
+          setDropZone(zone);
+          // Hovering over a closed page while dragging opens it, as in Notion.
+          if (zone === 'inside' && hasChildren && collapsed) {
+            if (expandTimer.current === null) {
+              expandTimer.current = window.setTimeout(() => {
+                expandTimer.current = null;
+                onToggle(node.id);
+              }, 700);
+            }
+          } else {
+            clearExpandTimer();
+          }
+        },
+        onDragLeave: (event: ReactDragEvent<HTMLDivElement>) => {
+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+          clearExpandTimer();
+          setDropZone(null);
+        },
+        onDrop: (event: ReactDragEvent<HTMLDivElement>) => {
+          clearExpandTimer();
+          const draggingId = drag.draggingId;
+          if (!draggingId || !acceptsDrop(event.currentTarget)) return;
+          event.preventDefault();
+          const zone = pageTreeDropZone(event.currentTarget, event.clientY);
+          setDropZone(null);
+          drag.setDraggingId(null);
+          drag.onMove(
+            draggingId,
+            pageTreeDropTarget(node, zone, nextSiblingId, hasChildren && !collapsed),
+          );
+        },
+      }
+    : {};
 
   useDismissable(
     menuOpen,
@@ -3898,10 +4069,11 @@ function PageTreeItem({
   );
 
   return (
-    <li className="page-tree-node">
+    <li className={`page-tree-node${dragging ? ' is-dragging' : ''}`} data-page-tree-id={node.id}>
       <div
-        className={`page-tree-row ${active ? 'active' : ''}`}
+        className={`page-tree-row ${active ? 'active' : ''}${dropZone ? ` drop-${dropZone}` : ''}`}
         style={{ '--tree-depth': depth } as CSSProperties}
+        {...dragProps}
       >
         <button
           className={`page-tree-toggle ${hasChildren ? '' : 'placeholder'}`}
