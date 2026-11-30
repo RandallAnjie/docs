@@ -533,6 +533,8 @@ export interface PageLinkPreview {
   page: PageSummary;
   spaceName: string;
   snippet: string;
+  /** Set when the linked page is a database. */
+  databaseId?: string | null;
 }
 
 export interface PageBacklinkSummary {

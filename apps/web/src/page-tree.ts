@@ -92,3 +92,42 @@ export function descendantPageIds(
   }
   return descendants;
 }
+
+export type PageTreeDropZone = 'before' | 'after' | 'inside';
+
+export interface PageTreeMoveTarget {
+  parentId: string | null;
+  beforePageId: string | null;
+}
+
+/** Where a page dropped on `node` lands, given which part of its row was hit. */
+export function pageTreeDropTarget(
+  node: PageTreeNode,
+  zone: PageTreeDropZone,
+  nextSiblingId: string | null,
+  expanded: boolean,
+): PageTreeMoveTarget {
+  if (zone === 'before') return { parentId: node.parentId ?? null, beforePageId: node.id };
+  if (zone === 'inside') return { parentId: node.id, beforePageId: null };
+  // The bottom edge of an open parent sits right above its first child.
+  if (expanded && node.children.length) {
+    return { parentId: node.id, beforePageId: node.children[0]!.id };
+  }
+  return { parentId: node.parentId ?? null, beforePageId: nextSiblingId };
+}
+
+/** Applies a move to a flat page list, keeping list order as sibling order. */
+export function movePageInList(
+  pages: readonly PageSummary[],
+  pageId: string,
+  target: PageTreeMoveTarget,
+): PageSummary[] {
+  const moving = pages.find((page) => page.id === pageId);
+  if (!moving) return [...pages];
+  const rest = pages.filter((page) => page.id !== pageId);
+  const moved: PageSummary = { ...moving, parentId: target.parentId };
+  let index = target.beforePageId ? rest.findIndex((page) => page.id === target.beforePageId) : -1;
+  if (index < 0) index = rest.length;
+  rest.splice(index, 0, moved);
+  return rest;
+}

@@ -100,7 +100,27 @@ function DatabaseBlockView(props: NodeViewProps) {
           initialSnapshot={snapshot}
           canEdit={snapshot.access?.canEdit ?? false}
           actorId={context?.actorId ?? ''}
-          embedded={{ onOpenFullPage: () => navigateToPage(snapshot.database.pageId) }}
+          embedded={{
+            onOpenFullPage: () => navigateToPage(snapshot.database.pageId),
+            // Notion's "Turn into page": show it as a link to its own page.
+            onTurnIntoPageLink: props.editor.isEditable
+              ? () => {
+                  const position = props.getPos();
+                  if (typeof position !== 'number') return;
+                  props.editor
+                    .chain()
+                    .focus()
+                    .insertContentAt(
+                      { from: position, to: position + props.node.nodeSize },
+                      {
+                        type: 'pageLink',
+                        attrs: { pageId: snapshot.database.pageId, title: snapshot.database.title },
+                      },
+                    )
+                    .run();
+                }
+              : undefined,
+          }}
         />
       </Suspense>
     );

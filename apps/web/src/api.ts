@@ -1098,9 +1098,14 @@ export function movePage(
   pageId: string,
   input: { parentId: string | null; beforePageId?: string | null },
 ): Promise<{ page: PageSummary }> {
-  return request(`/api/pages/${encodeURIComponent(pageId)}/move`, {
+  return request<{ page: PageSummary }>(`/api/pages/${encodeURIComponent(pageId)}/move`, {
     method: 'POST',
     body: JSON.stringify(input),
+  }).then((result) => {
+    // The tree and the page's breadcrumb both change; drop their 15s caches.
+    clearCachedRequest(`tree:${result.page.spaceId}`);
+    clearCachedRequest(`page:${pageId}`);
+    return result;
   });
 }
 

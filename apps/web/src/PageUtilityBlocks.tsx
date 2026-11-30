@@ -1,7 +1,7 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import type { NodeViewProps } from '@tiptap/react';
 import { NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
-import { ChevronRight, ExternalLink, FileText, Pencil, Trash2, Zap } from 'lucide-react';
+import { ChevronRight, ExternalLink, FileText, Pencil, Table2, Trash2, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import type { PageLinkPreview } from '@rdocs/shared';
@@ -172,30 +172,53 @@ function PageLinkNodeView(props: NodeViewProps) {
     };
   }, [context?.containerPageId, context?.publicShareToken, pageId]);
 
+  const databaseId = preview?.databaseId ?? null;
+  const title = unavailable ? '无权查看或页面已删除' : (preview?.page.title ?? fallbackTitle);
+  // A linked database can be shown in place instead (Notion: "Turn into inline").
+  const showInline = () => {
+    const position = props.getPos();
+    if (typeof position !== 'number' || !databaseId) return;
+    props.editor
+      .chain()
+      .focus()
+      .insertContentAt(
+        { from: position, to: position + props.node.nodeSize },
+        {
+          type: 'databaseBlock',
+          attrs: { databaseId, title: preview?.page.title ?? fallbackTitle },
+        },
+      )
+      .run();
+  };
+
   return (
-    <NodeViewWrapper className="rdocs-page-link-block" contentEditable={false} data-drag-handle>
-      <a href={`/p/${encodeURIComponent(pageId)}`}>
-        <span className="rdocs-page-link-icon">{preview?.page.icon || <FileText size={17} />}</span>
-        <span>
-          <strong>
-            {unavailable ? '无权查看或页面已删除' : (preview?.page.title ?? fallbackTitle)}
-          </strong>
-          <small>
-            {unavailable
-              ? '链接内容不可见'
-              : preview
-                ? `${preview.spaceName}${preview.snippet ? ` · ${preview.snippet}` : ''}`
-                : context?.publicShareToken
-                  ? 'Rdocs 页面'
-                  : '正在读取页面预览…'}
-          </small>
+    <NodeViewWrapper
+      className={`rdocs-page-link-block${unavailable ? ' is-unavailable' : ''}`}
+      contentEditable={false}
+      data-drag-handle
+    >
+      <a href={`/p/${encodeURIComponent(pageId)}`} title={preview?.snippet || undefined}>
+        <span className="rdocs-page-link-icon">
+          {preview?.page.icon || (databaseId ? <Table2 size={17} /> : <FileText size={17} />)}
         </span>
-        <ChevronRight size={15} />
+        <span className="rdocs-page-link-title">{title}</span>
       </a>
       {props.editor.isEditable ? (
-        <button type="button" title="删除页面链接" onClick={props.deleteNode}>
-          <Trash2 size={13} />
-        </button>
+        <span className="rdocs-page-link-actions">
+          {databaseId ? (
+            <button type="button" title="在当前页面中显示这个数据库" onClick={showInline}>
+              <Table2 size={13} /> 转为内联
+            </button>
+          ) : null}
+          <button
+            type="button"
+            title="删除页面链接"
+            aria-label="删除页面链接"
+            onClick={props.deleteNode}
+          >
+            <Trash2 size={13} />
+          </button>
+        </span>
       ) : null}
     </NodeViewWrapper>
   );
