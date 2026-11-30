@@ -15945,3 +15945,46 @@ button.page-icon-display:hover {
     padding-right: var(--db-bleed-right, 0px);
   }
 }
+
+/* ══ Relations read as page links (icon + underlined title), as in Notion ══ */
+.database-chip-row.database-relation-values {
+  gap: 2px 8px;
+  cursor: pointer;
+}
+.database-chip-row.database-relation-values.is-readonly {
+  cursor: inherit;
+}
+.database-chip-row.database-relation-values:focus-visible {
+  outline: 2px solid rgb(35 131 226 / 50%);
+  outline-offset: -2px;
+}
+.database-relation-link {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  color: rgb(55 53 47);
+  font-size: 14px;
+  line-height: 20px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.database-relation-link svg {
+  flex: 0 0 auto;
+  color: rgb(55 53 47 / 55%);
+}
+.database-relation-link span {
+  overflow: hidden;
+  border-bottom: 1px solid rgb(55 53 47 / 25%);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.database-relation-link:hover span {
+  border-bottom-color: rgb(55 53 47 / 60%);
+}
+.database-relation-link:hover {
+  background: rgb(55 53 47 / 6%);
+  border-radius: 3px;
+}

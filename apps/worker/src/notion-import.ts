@@ -41,7 +41,9 @@ export type ImportItemKind =
   | 'sync_page'
   | 'sync_database'
   | 'sync_rows'
-  | 'sync_row';
+  | 'sync_row'
+  // Last: Notion relations become Rdocs relations once every row exists.
+  | 'relations';
 
 /** What processing an item did (shown as counts in a sync). */
 export type ItemOutcome = 'created' | 'updated' | 'unchanged' | 'deleted_in_notion';
@@ -99,6 +101,10 @@ export interface NotionTreeEntry {
   kind: 'page' | 'database';
   title: string;
   icon: string | null;
+}
+
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -772,7 +778,10 @@ async function processDatabase(context: StepContext, item: ImportItemRow): Promi
   }
   await rememberNotionEdit(context.env, item.id, database);
   const title = notionTitle(database) || item.title || '未命名数据库';
-  const plan = planRdocsProperties(notionDatabaseSchema(database));
+  // Relations are linked at the end of the job, once their targets exist.
+  const plan = planRdocsProperties(notionDatabaseSchema(database)).filter(
+    (entry) => entry.notionType !== 'relation',
+  );
   const titlePlan = plan.find((entry) => entry.type === 'title');
   if (!(await pageExists(context, item.page_id))) {
     const created = await context.deps.createMarkdownPage({
@@ -1094,6 +1103,7 @@ async function processSyncDatabase(
   const propertyIds: Record<string, string> = {};
   let changed = false;
   for (const entry of planRdocsProperties(notionDatabaseSchema(database))) {
+    if (entry.notionType === 'relation') continue;
     if (entry.type === 'title') {
       if (titleId) propertyIds[entry.notionName] = titleId;
       continue;
@@ -1170,9 +1180,10 @@ async function processSyncRows(context: StepContext, item: ImportItemRow): Promi
     },
   });
   const entries = result.results.filter((entry) => entry.archived !== true);
-  const known = await knownPages(
-    context.env,
-    context.job.organization_id,
+  // Rows of this database only (a workspace imported twice has two copies).
+  const known = await importedRows(
+    context,
+    state.databaseId,
     entries.map((entry) => String(entry.id)),
   );
   const edits = await recordedEdits(
@@ -1183,20 +1194,18 @@ async function processSyncRows(context: StepContext, item: ImportItemRow): Promi
   const fresh: NotionObject[] = [];
   const queue: Parameters<typeof enqueue>[1][number][] = [];
   for (const entry of entries) {
-    const pageId = known.get(`row:${String(entry.id)}`);
-    if (!pageId) {
+    const existing = known.get(String(entry.id));
+    if (!existing) {
       fresh.push(entry);
       continue;
     }
+    const pageId = existing.pageId;
     const rowState: SyncState = {
       since: state.since,
       notionEditedAt: edits.get(String(entry.id)) ?? null,
     };
     if (!editedSince(entry, rowState)) continue;
-    const row = await context.env.DB.prepare('SELECT id FROM database_rows WHERE page_id = ?')
-      .bind(pageId)
-      .first<{ id: string }>();
-    if (!row) continue;
+    const row = { id: existing.id };
     const values = rowValues(entry, state.propertyIds, true);
     if (Object.keys(values).length) {
       await databaseCall(
@@ -1326,7 +1335,430 @@ async function processItem(context: StepContext, item: ImportItemRow): Promise<I
       return null;
     case 'sync_row':
       return processSyncRow(context, item);
+    case 'relations':
+      return processRelations(context, item);
   }
+}
+
+// ── Relations ─────────────────────────────────────────────────────────────
+
+interface RelationLink {
+  notionPropertyId: string;
+  propertyId: string;
+  targetDatabaseId: string;
+}
+
+interface RelationsState {
+  databaseId?: string;
+  links?: Record<string, RelationLink>;
+  cursor?: string | null;
+}
+
+interface PropertyRow {
+  id: string;
+  name: string;
+  type: string;
+  config_json: string;
+  sort_order: number;
+}
+
+async function databaseProperties(env: Env, databaseId: string): Promise<PropertyRow[]> {
+  return (
+    await env.DB.prepare(
+      `SELECT id, name, type, config_json, sort_order FROM database_properties
+        WHERE database_id = ? ORDER BY sort_order`,
+    )
+      .bind(databaseId)
+      .all<PropertyRow>()
+  ).results;
+}
+
+function propertyConfig(property: PropertyRow): Record<string, unknown> {
+  try {
+    return record(JSON.parse(property.config_json));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The Rdocs database imported for a Notion database: this job's if it has
+ * one, else the latest import's (a workspace imported twice has two).
+ */
+async function importedDatabaseId(
+  context: StepContext,
+  notionDatabaseId: string,
+): Promise<string | null> {
+  const row = await context.env.DB.prepare(
+    `SELECT d.id FROM notion_import_items i
+       JOIN notion_import_jobs j ON j.id = i.job_id
+       JOIN pages p ON p.id = i.page_id AND p.deleted_at IS NULL
+       JOIN databases d ON d.page_id = i.page_id
+      WHERE j.organization_id = ? AND i.status = 'done' AND i.notion_id = ?
+        AND i.kind IN ('database', 'sync_database')
+      ORDER BY i.job_id = ? DESC, j.created_at DESC LIMIT 1`,
+  )
+    .bind(context.job.organization_id, notionDatabaseId, context.job.id)
+    .first<{ id: string }>();
+  return row?.id ?? null;
+}
+
+/**
+ * Earlier imports stored relations as text ("3 条关联"). Put the new relation
+ * field where the text one was (column order and views), then drop the text.
+ */
+async function takeOverTextProperty(
+  context: StepContext,
+  databaseId: string,
+  old: PropertyRow,
+  replacementId: string,
+): Promise<void> {
+  const { env } = context;
+  await env.DB.prepare(
+    `UPDATE database_views SET config_json = replace(config_json, ?, ?) WHERE database_id = ?`,
+  )
+    .bind(`"${old.id}"`, `"${replacementId}"`, databaseId)
+    .run();
+  await databaseCall(context, `/api/databases/${databaseId}/properties/${old.id}`, {}, 'DELETE');
+  // Column positions are unique: take the old one only once it is free.
+  await env.DB.prepare('UPDATE database_properties SET sort_order = ? WHERE id = ?')
+    .bind(old.sort_order, replacementId)
+    .run();
+}
+
+function asideName(name: string): string {
+  return `${name.slice(0, 80)}（导入旧值）`;
+}
+
+async function renameAside(
+  context: StepContext,
+  databaseId: string,
+  property: PropertyRow,
+): Promise<void> {
+  if (property.name.endsWith('（导入旧值）')) return;
+  await databaseCall(
+    context,
+    `/api/databases/${databaseId}/properties/${property.id}`,
+    { name: asideName(property.name) },
+    'PATCH',
+  );
+}
+
+/** Make sure a Notion relation field exists in Rdocs as a relation; returns its id. */
+async function ensureRelationProperty(
+  context: StepContext,
+  sourceId: string,
+  name: string,
+  relation: Record<string, unknown>,
+  targetId: string,
+): Promise<string | null> {
+  const sourceProperties = await databaseProperties(context.env, sourceId);
+  // A text field set aside by an interrupted earlier run.
+  const asideOld = sourceProperties.find(
+    (property) => property.name === asideName(name) && property.type === 'text',
+  );
+  const found = sourceProperties.find((property) => property.name === name);
+  if (found?.type === 'relation' && propertyConfig(found).targetDatabaseId === targetId) {
+    if (asideOld) await takeOverTextProperty(context, sourceId, asideOld, found.id);
+    return found.id;
+  }
+  const existing = found ?? asideOld;
+  // Never touch a field someone made by hand with this name.
+  if (existing && existing.type !== 'text') return null;
+  const dual =
+    relation.type === 'dual_property'
+      ? String(record(relation.dual_property).synced_property_name ?? '')
+          .trim()
+          .slice(0, 100)
+      : '';
+  const targetProperties =
+    targetId === sourceId ? sourceProperties : await databaseProperties(context.env, targetId);
+  if (dual) {
+    // The other side was linked first: its twin on this side is ours.
+    const partner = targetProperties.find(
+      (property) =>
+        property.name === dual &&
+        property.type === 'relation' &&
+        propertyConfig(property).targetDatabaseId === sourceId,
+    );
+    const twinId = partner ? propertyConfig(partner).syncedPropertyId : null;
+    if (typeof twinId === 'string' && sourceProperties.some((property) => property.id === twinId)) {
+      return twinId;
+    }
+  }
+  const oldTwin = dual
+    ? targetProperties.find(
+        (property) =>
+          (property.name === dual || property.name === asideName(dual)) && property.type === 'text',
+      )
+    : undefined;
+  if (dual && targetProperties.some((p) => p.name === dual && p.type !== 'text' && !oldTwin)) {
+    // The other side's name is taken by something else: link one way only.
+    return createRelation(context, sourceId, name, targetId, null, existing);
+  }
+  if (oldTwin) await renameAside(context, targetId, oldTwin);
+  const created = await createRelation(context, sourceId, name, targetId, dual || null, existing);
+  if (created && oldTwin) {
+    const twin = (await databaseProperties(context.env, targetId)).find(
+      (property) =>
+        property.type === 'relation' && propertyConfig(property).syncedPropertyId === created,
+    );
+    if (twin) await takeOverTextProperty(context, targetId, oldTwin, twin.id);
+  }
+  return created;
+}
+
+async function createRelation(
+  context: StepContext,
+  sourceId: string,
+  name: string,
+  targetId: string,
+  reciprocalName: string | null,
+  old: PropertyRow | undefined,
+): Promise<string> {
+  if (old) await renameAside(context, sourceId, old);
+  const result = await databaseCall(context, `/api/databases/${sourceId}/properties`, {
+    name,
+    type: 'relation',
+    config: { targetDatabaseId: targetId, ...(reciprocalName ? { reciprocalName } : {}) },
+  });
+  const id = String((result.property as { id: string }).id);
+  if (old) await takeOverTextProperty(context, sourceId, old, id);
+  return id;
+}
+
+/** Every page a row's relation points to (Notion lists 25 inline, the rest on request). */
+async function relationTargets(
+  context: StepContext,
+  rowId: string,
+  raw: Record<string, unknown>,
+  notionPropertyId: string,
+): Promise<string[]> {
+  const ids = list(raw.relation)
+    .map((entry) => record(entry).id)
+    .filter((id): id is string => typeof id === 'string');
+  if (raw.has_more !== true) return ids;
+  const all: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: { results: unknown[]; has_more: boolean; next_cursor: string | null } =
+      await notionRequest(
+        context.token,
+        `/pages/${rowId}/properties/${encodeURIComponent(notionPropertyId)}${
+          cursor ? `?start_cursor=${encodeURIComponent(cursor)}` : ''
+        }`,
+      );
+    for (const entry of page.results) {
+      const id = record(record(entry).relation).id;
+      if (typeof id === 'string') all.push(id);
+    }
+    cursor = page.has_more ? page.next_cursor : null;
+  } while (cursor && all.length < 100);
+  return all;
+}
+
+/** Rdocs row ids, in one Rdocs database, of rows imported from these Notion pages. */
+async function importedRowIds(
+  context: StepContext,
+  databaseId: string,
+  notionIds: readonly string[],
+): Promise<Map<string, string>> {
+  const rows = await importedRows(context, databaseId, notionIds);
+  return new Map([...rows].map(([notionId, row]) => [notionId, row.id]));
+}
+
+/** Rows (id and page) in one Rdocs database imported from these Notion pages. */
+async function importedRows(
+  context: StepContext,
+  databaseId: string,
+  notionIds: readonly string[],
+): Promise<Map<string, { id: string; pageId: string }>> {
+  const rows = new Map<string, { id: string; pageId: string }>();
+  for (let start = 0; start < notionIds.length; start += 80) {
+    const chunk = notionIds.slice(start, start + 80);
+    const found = await context.env.DB.prepare(
+      `SELECT DISTINCT i.notion_id, r.id, r.page_id FROM notion_import_items i
+         JOIN notion_import_jobs j ON j.id = i.job_id
+         JOIN database_rows r ON r.page_id = i.page_id AND r.database_id = ?
+        WHERE j.organization_id = ? AND i.status IN ('done', 'failed')
+          AND i.kind IN ('row', 'sync_row')
+          AND i.notion_id IN (${chunk.map(() => '?').join(', ')})`,
+    )
+      .bind(databaseId, context.job.organization_id, ...chunk)
+      .all<{ notion_id: string; id: string; page_id: string }>();
+    for (const row of found.results) rows.set(row.notion_id, { id: row.id, pageId: row.page_id });
+  }
+  return rows;
+}
+
+/**
+ * One Notion database's relations, a batch of rows at a time: make each
+ * relation field a real Rdocs relation and point every row at the same
+ * records it points at in Notion.
+ */
+async function processRelations(context: StepContext, item: ImportItemRow): Promise<ItemOutcome> {
+  const state = JSON.parse(item.state_json ?? '{}') as RelationsState;
+  const notionDatabaseId = item.notion_id.split(':')[0]!;
+  let { databaseId, links } = state;
+  if (!databaseId || !links) {
+    const database = await notionRequest(context.token, `/databases/${notionDatabaseId}`);
+    const row = await context.env.DB.prepare('SELECT id FROM databases WHERE page_id = ?')
+      .bind(item.page_id)
+      .first<{ id: string }>();
+    if (!row) return 'unchanged';
+    databaseId = row.id;
+    links = {};
+    for (const [notionName, raw] of Object.entries(record(database.properties))) {
+      const property = record(raw);
+      if (property.type !== 'relation') continue;
+      const relation = record(property.relation);
+      const targetNotionId = String(relation.database_id ?? '');
+      const targetId =
+        targetNotionId.replace(/-/g, '') === notionDatabaseId.replace(/-/g, '')
+          ? databaseId
+          : await importedDatabaseId(context, targetNotionId);
+      if (!targetId) continue;
+      const name = notionName.trim().slice(0, 100) || '关联';
+      const propertyId = await ensureRelationProperty(
+        context,
+        databaseId,
+        name,
+        relation,
+        targetId,
+      );
+      if (propertyId) {
+        links[notionName] = {
+          notionPropertyId: String(property.id ?? ''),
+          propertyId,
+          targetDatabaseId: targetId,
+        };
+      }
+    }
+    if (!Object.keys(links).length) return 'unchanged';
+  }
+  const result = await notionRequest<{
+    results: NotionObject[];
+    has_more: boolean;
+    next_cursor: string | null;
+  }>(context.token, `/databases/${notionDatabaseId}/query`, {
+    method: 'POST',
+    body: { page_size: ROW_BATCH, ...(state.cursor ? { start_cursor: state.cursor } : {}) },
+  });
+  const entries = result.results.filter((entry) => entry.archived !== true);
+  const wanted = new Map<string, Record<string, string[]>>();
+  const referenced = new Set<string>();
+  for (const entry of entries) {
+    const targets: Record<string, string[]> = {};
+    for (const [notionName, link] of Object.entries(links)) {
+      const raw = record(record(entry.properties)[notionName]);
+      if (raw.type !== 'relation') continue;
+      targets[link.propertyId] = await relationTargets(
+        context,
+        String(entry.id),
+        raw,
+        link.notionPropertyId,
+      );
+      targets[link.propertyId]!.forEach((id) => referenced.add(id));
+    }
+    wanted.set(String(entry.id), targets);
+  }
+  const ownRows = await importedRowIds(context, databaseId, [...wanted.keys()]);
+  const targetRows = new Map<string, Map<string, string>>();
+  for (const link of Object.values(links)) {
+    if (!targetRows.has(link.targetDatabaseId)) {
+      targetRows.set(
+        link.targetDatabaseId,
+        await importedRowIds(context, link.targetDatabaseId, [...referenced]),
+      );
+    }
+  }
+  const targetDatabaseOf = new Map(
+    Object.values(links).map((link) => [link.propertyId, link.targetDatabaseId]),
+  );
+  const propertyIds = Object.values(links).map((link) => link.propertyId);
+  let changed = false;
+  for (const [notionRowId, targets] of wanted) {
+    const rowId = ownRows.get(notionRowId);
+    if (!rowId) continue;
+    const current = new Map(
+      (
+        await context.env.DB.prepare(
+          `SELECT property_id, value_json FROM database_cells
+            WHERE row_id = ? AND property_id IN (${propertyIds.map(() => '?').join(', ')})`,
+        )
+          .bind(rowId, ...propertyIds)
+          .all<{ property_id: string; value_json: string }>()
+      ).results.map((cell) => [cell.property_id, cell.value_json]),
+    );
+    const values: Record<string, JsonValue> = {};
+    for (const [propertyId, notionTargets] of Object.entries(targets)) {
+      const lookup = targetRows.get(targetDatabaseOf.get(propertyId) ?? '');
+      const next = [
+        ...new Set(notionTargets.map((id) => lookup?.get(id)).filter((id): id is string => !!id)),
+      ].slice(0, 100);
+      // Same records in any order counts as unchanged (two-way links append).
+      let before: string[] = [];
+      try {
+        const parsed: unknown = JSON.parse(current.get(propertyId) ?? '[]');
+        if (Array.isArray(parsed))
+          before = parsed.filter((id): id is string => typeof id === 'string');
+      } catch {
+        before = [];
+      }
+      const same =
+        before.length === next.length && [...before].sort().join() === [...next].sort().join();
+      if (!same) values[propertyId] = next.length ? next : null;
+    }
+    if (!Object.keys(values).length) continue;
+    await databaseCall(context, `/api/databases/${databaseId}/rows/${rowId}`, { values }, 'PATCH');
+    changed = true;
+  }
+  if (result.has_more && result.next_cursor) {
+    await enqueue(context, [
+      {
+        notionId: `${notionDatabaseId}:${result.next_cursor}`,
+        kind: 'relations',
+        title: item.title ?? '关联',
+        parentPageId: item.parent_page_id,
+        pageId: item.page_id,
+        state: { databaseId, links, cursor: result.next_cursor } satisfies RelationsState,
+      },
+    ]);
+  }
+  return changed ? 'updated' : 'unchanged';
+}
+
+/**
+ * When everything else in a job is done, queue one relation pass per
+ * database the job touched (once: the queue ignores repeats).
+ */
+async function queueRelationPasses(context: StepContext): Promise<number> {
+  const databases = (
+    await context.env.DB.prepare(
+      `SELECT notion_id, page_id, title FROM notion_import_items
+        WHERE job_id = ? AND status = 'done' AND kind IN ('database', 'sync_database')`,
+    )
+      .bind(context.job.id)
+      .all<{ notion_id: string; page_id: string; title: string | null }>()
+  ).results;
+  if (!databases.length) return 0;
+  const before = await context.env.DB.prepare(
+    `SELECT COUNT(*) AS count FROM notion_import_items WHERE job_id = ? AND kind = 'relations'`,
+  )
+    .bind(context.job.id)
+    .first<{ count: number }>();
+  if (Number(before?.count ?? 0) > 0) return 0;
+  await enqueue(
+    context,
+    databases.map((database) => ({
+      notionId: `${database.notion_id}:links`,
+      kind: 'relations' as const,
+      title: `${database.title ?? '数据库'} 的关联`,
+      parentPageId: null,
+      pageId: database.page_id,
+    })),
+  );
+  return databases.length;
 }
 
 /** Work through the queue for about 20 seconds, then mark the job done if nothing is left. */
@@ -1397,7 +1829,7 @@ export async function runImportStep(
   )
     .bind(job.id)
     .first<{ count: number }>();
-  if (Number(remaining?.count ?? 0) === 0) {
+  if (Number(remaining?.count ?? 0) === 0 && (await queueRelationPasses(context)) === 0) {
     const now = Date.now();
     await env.DB.prepare(
       `UPDATE notion_import_jobs SET status = 'completed', updated_at = ?, finished_at = ?
