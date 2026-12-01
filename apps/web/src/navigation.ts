@@ -170,3 +170,37 @@ export function installInAppNavigation(): () => void {
     window.removeEventListener('popstate', onPopState);
   };
 }
+
+/** Open organization settings without reloading the app. */
+export function navigateToSettings(): void {
+  const params = new URLSearchParams(window.location.search);
+  if (window.location.pathname === '/' && params.get('settings') === '1') return;
+  window.history.pushState(window.history.state, '', '/?settings=1');
+  notifyAppNavigation();
+}
+
+/**
+ * The open page changed underneath the editor (a revision restored, a lock
+ * toggled, the server rebased the document): reopen it in place — new
+ * generation, new ticket — instead of reloading the whole app.
+ */
+export const PAGE_REOPEN_EVENT = 'rdocs:page-reopen';
+export function requestPageReopen(): void {
+  window.dispatchEvent(new Event(PAGE_REOPEN_EVENT));
+}
+
+/** Pages were moved/deleted elsewhere (batch actions): refresh the tree. */
+export const PAGES_CHANGED_EVENT = 'rdocs:pages-changed';
+export function notifyPagesChanged(): void {
+  window.dispatchEvent(new Event(PAGES_CHANGED_EVENT));
+}
+
+/**
+ * Disconnect the open page's collaborative session right away (before a
+ * revision restore), so the stale document can't be pushed into the
+ * restored one while it reconnects. `requestPageReopen` connects again.
+ */
+export const COLLAB_SUSPEND_EVENT = 'rdocs:collab-suspend';
+export function suspendPageCollaboration(): void {
+  window.dispatchEvent(new Event(COLLAB_SUSPEND_EVENT));
+}

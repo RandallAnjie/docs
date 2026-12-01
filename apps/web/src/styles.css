@@ -16731,3 +16731,81 @@ a:focus-visible,
 .rdocs-dialog.share-dialog .share-link-create button {
   height: 32px;
 }
+
+/* ══ Page switching: no stale body under a new title ═════════════════════
+   The old body is held for a moment (fast switches don't flicker), then
+   fades out while a skeleton fades in; the new body fades in once ready. */
+.document-switch-hold > :not(.document-switch-progress):not(.document-switch-skeleton) {
+  animation: rdocs-switch-out 140ms ease-in 90ms forwards;
+  pointer-events: none;
+}
+.document-switch-skeleton {
+  position: absolute;
+  top: 8px;
+  left: 2px;
+  z-index: 3;
+  display: grid;
+  gap: 12px;
+  width: min(520px, 100%);
+  opacity: 0;
+  animation: rdocs-switch-in 160ms ease-out 200ms forwards;
+  pointer-events: none;
+}
+.document-switch-skeleton .skeleton-line {
+  width: 80%;
+  height: 12px;
+  border-radius: 4px;
+}
+.document-switch-skeleton .skeleton-line.wide {
+  width: 64%;
+  height: 12px;
+  margin: 0;
+}
+.document-switch-skeleton .skeleton-line.short,
+.editor-loading-skeleton .skeleton-line.short {
+  width: 42%;
+}
+.editor-loading.editor-loading-skeleton {
+  display: grid;
+  gap: 12px;
+  padding-top: 8px;
+}
+.editor-loading-skeleton .skeleton-line,
+.editor-loading-skeleton .skeleton-line.wide {
+  height: 12px;
+  margin: 0;
+  border-radius: 4px;
+}
+.editor-loading-skeleton .skeleton-line {
+  width: 80%;
+}
+.editor-loading-skeleton .skeleton-line.wide {
+  width: 64%;
+}
+/* A freshly opened body eases in. */
+.document-sheet .rdocs-editor,
+.document-sheet .database-canvas {
+  animation: rdocs-switch-in 150ms ease-out;
+}
+@keyframes rdocs-switch-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes rdocs-switch-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .document-switch-hold > :not(.document-switch-progress):not(.document-switch-skeleton),
+  .document-switch-skeleton,
+  .document-sheet .rdocs-editor,
+  .document-sheet .database-canvas {
+    animation-duration: 1ms;
+    animation-delay: 0ms;
+  }
+}
