@@ -32,6 +32,27 @@ import { moveTopLevelBlock, topLevelBlocks, type BlockDirection } from './editor
 const DRAG_POSITION = { placement: 'left-start', strategy: 'fixed' } as const;
 
 /** Blocks inside a table are its cells' content, not draggable blocks (as in Notion). */
+/** What the block menu calls the block it opened on. */
+const BLOCK_NAMES: Record<string, string> = {
+  paragraph: '文本',
+  heading: '标题',
+  bulletList: '无序列表',
+  orderedList: '有序列表',
+  listItem: '列表项',
+  taskList: '待办清单',
+  taskItem: '待办事项',
+  blockquote: '引用',
+  codeBlock: '代码',
+  horizontalRule: '分割线',
+  image: '图片',
+  table: '表格',
+  details: '折叠列表',
+  callout: '标注',
+  pageLink: '页面',
+  databaseBlock: '数据库',
+  syncedBlock: '同步块',
+};
+
 const NESTED_OPTIONS = {
   edgeDetection: 'left' as const,
   rules: [
@@ -341,7 +362,7 @@ export function EditorBlockHandle({
       onNodeChange={handleNodeChange}
       onElementDragStart={() => setMenuOpen(false)}
     >
-      <div className="rdocs-block-controls" ref={controls}>
+      <div className="rdocs-block-controls" ref={controls} data-node={targetNodeName}>
         <button
           type="button"
           className="rdocs-block-add"
@@ -379,8 +400,7 @@ export function EditorBlockHandle({
             onPointerDown={(event) => event.stopPropagation()}
           >
             <header>
-              <strong>内容块</strong>
-              <small>{targetNodeName}</small>
+              <strong>{BLOCK_NAMES[targetNodeName] ?? '内容块'}</strong>
             </header>
             {transformable ? (
               <>
