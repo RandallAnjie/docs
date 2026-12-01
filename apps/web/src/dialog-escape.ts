@@ -7,8 +7,13 @@ import { openLayerCount } from './dismissable';
  * dialog does on close (discarding drafts, refreshing) still happens.
  */
 export function topDialogCloseControl(root: ParentNode = document): HTMLElement | null {
-  const dialogs = [...root.querySelectorAll<HTMLElement>('.dialog-backdrop [role="dialog"]')];
-  const dialog = dialogs.at(-1);
+  // A backdrop's dialog: one marked role="dialog", else its first child
+  // (some dialogs are plain <form>s).
+  const backdrop = [...root.querySelectorAll<HTMLElement>('.dialog-backdrop')].at(-1);
+  const dialog =
+    backdrop?.querySelector<HTMLElement>('[role="dialog"]') ??
+    (backdrop?.firstElementChild as HTMLElement | null) ??
+    null;
   if (!dialog) return null;
   const candidates = [...dialog.querySelectorAll<HTMLElement>('button')].filter(
     (button) => !(button as HTMLButtonElement).disabled,
