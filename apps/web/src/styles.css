@@ -15925,7 +15925,7 @@ button.page-icon-display:hover {
     margin-right: -96px;
     margin-left: -96px;
     padding-right: 96px;
-    padding-left: 40px;
+    padding-left: 34px;
   }
   .document-sheet.has-database .database-board,
   .document-sheet.has-database .database-timeline-view {
@@ -15944,7 +15944,7 @@ button.page-icon-display:hover {
   margin-right: calc(-1 * var(--db-bleed-right, 0px));
   margin-left: calc(-1 * var(--db-bleed-left, 0px));
   padding-right: var(--db-bleed-right, 0px);
-  padding-left: max(0px, calc(var(--db-bleed-left, 0px) - 56px));
+  padding-left: max(0px, calc(var(--db-bleed-left, 0px) - 62px));
 }
 .rdocs-database-block .database-board,
 .rdocs-database-block .database-timeline-view {
@@ -16014,4 +16014,165 @@ button.page-icon-display:hover {
   width: 400px;
   background: #fff;
   pointer-events: none;
+}
+
+/* ══ One left edge (Notion) ═══════════════════════════════════════════════
+   The first letter or icon of everything in the text column sits on the
+   same line as body text (2px in from the column, like Notion's blocks):
+   page title, database title, the first view tab, table headers and rows,
+   "新建记录", backlinks. Tables hang 6px into the margin to get there. */
+.document-sheet .title-input {
+  padding-left: 2px;
+}
+.database-canvas .database-tabs {
+  margin-left: -6px;
+}
+.database-embed-title input,
+.database-embed-title h3 {
+  margin-left: -2px;
+}
+.database-table.database-table-grid .database-field-head {
+  padding: 0 4px 0 8px;
+}
+.database-canvas .database-new-row {
+  padding-left: 8px;
+}
+/* Blocks: headings get the same 2px inset as paragraphs; to-do boxes and
+   the quote bar start on that line too (text positions unchanged). */
+.rdocs-editor h1,
+.rdocs-editor h2,
+.rdocs-editor h3,
+.rdocs-editor h4 {
+  padding-right: 2px;
+  padding-left: 2px;
+}
+.rdocs-editor ul[data-type='taskList'] > li > label {
+  margin-right: -3px;
+  margin-left: 3px;
+}
+.rdocs-editor blockquote {
+  margin-left: 2px;
+  padding-left: 16px;
+}
+/* The emoji glyph, not its box, lines up with the title. */
+.document-sheet .page-icon-display {
+  margin-left: -2px;
+}
+/* "添加图标 / 添加封面" and the backlinks line start on the title's line. */
+.document-sheet .page-appearance-actions {
+  margin-left: -6px;
+}
+.document-sheet .page-backlinks {
+  margin-left: -3px;
+}
+.document-sheet .page-backlinks > button {
+  font-size: 13px;
+}
+/* Sidebar: one icon column (16px, centred 23px in) and one text column
+   (40px in) for the menu, space headings and page rows, on every screen. */
+.notion-primary-navigation svg {
+  width: 16px;
+  height: 16px;
+}
+.notion-space-row {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 9px;
+}
+.page-tree-row,
+.notion-space-navigation .page-tree-row {
+  padding-left: calc(4px + var(--tree-depth) * 12px);
+}
+.page-tree-row a,
+.notion-space-navigation .page-tree-row a {
+  gap: 7px;
+}
+.page-tree-row > .page-tree-toggle {
+  left: calc(5px + var(--tree-depth) * 12px);
+}
+.page-tree-row.drop-before::before,
+.page-tree-row.drop-after::after {
+  left: calc(4px + var(--tree-depth) * 12px);
+}
+.page-tree-no-children,
+.sidebar-nav p.page-tree-no-children,
+.notion-space-navigation p.page-tree-no-children {
+  padding-left: calc(21px + var(--tree-depth) * 12px);
+}
+/* ══ Vertical rhythm (Notion) ═════════════════════════════════════════════
+   Blocks are 3px-padded lines at 1.5 line height with ~1px between them;
+   headings add space above, not below; lists, to-dos, quotes and code sit
+   as tight as text. */
+.rdocs-editor {
+  line-height: 1.5;
+}
+.rdocs-editor h1,
+.rdocs-editor h2,
+.rdocs-editor h3 {
+  padding-top: 3px;
+  padding-bottom: 3px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.rdocs-editor h1 {
+  margin: 32px 0 4px;
+  font-size: 1.875em;
+}
+.rdocs-editor h2 {
+  margin: 22px 0 1px;
+  font-size: 1.5em;
+}
+.rdocs-editor h3 {
+  margin: 16px 0 1px;
+  font-size: 1.25em;
+}
+.rdocs-editor > ul,
+.rdocs-editor > ol,
+.rdocs-editor li > ul,
+.rdocs-editor li > ol {
+  margin-top: 1px;
+  margin-bottom: 1px;
+}
+.rdocs-editor li > p {
+  margin: 0;
+}
+.rdocs-editor blockquote {
+  margin-top: 4px;
+  margin-bottom: 4px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.rdocs-editor > pre {
+  margin-top: 4px;
+  margin-bottom: 4px;
+}
+.rdocs-editor > hr {
+  margin: 12px 0;
+}
+/* Code, inline code and quotes as Notion draws them. */
+.rdocs-editor pre,
+.rdocs-synced-block-editor pre {
+  padding: 32px 16px 32px 32px;
+  border-radius: 4px;
+  background: rgb(247 246 243);
+  color: rgb(55 53 47);
+  font-size: 85%;
+  line-height: 1.5;
+  tab-size: 2;
+}
+.rdocs-editor pre code,
+.rdocs-synced-block-editor pre code {
+  font-family: 'SFMono-Regular', Menlo, Consolas, 'PT Mono', 'Liberation Mono', Courier, monospace;
+}
+.rdocs-editor :not(pre) > code,
+.rdocs-synced-block-editor :not(pre) > code {
+  padding: 0.2em 0.4em;
+  border-radius: 4px;
+  background: rgb(135 131 120 / 15%);
+  color: #eb5757;
+  font-size: 85%;
+}
+.rdocs-editor blockquote,
+.rdocs-synced-block-editor blockquote {
+  border-left: 3px solid currentcolor;
+  color: inherit;
 }
