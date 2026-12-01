@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Plus, Search, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import type { DatabasePropertySummary, JsonValue, OrganizationMemberSummary } from '@rdocs/shared';
 
@@ -17,6 +17,58 @@ import {
 import { cachedRequest } from './request-cache';
 
 const VALUELESS = new Set<DatabaseFilterOperator>(['is_empty', 'is_not_empty']);
+
+type PropertyIcon = (type: DatabasePropertySummary['type']) => ReactNode;
+
+/** Notion's "Filter by… / Sort by…": a searchable list of fields to pick from. */
+function PropertyPickList({
+  placeholder,
+  properties,
+  icon,
+  onPick,
+}: {
+  placeholder: string;
+  properties: DatabasePropertySummary[];
+  icon?: PropertyIcon;
+  onPick: (property: DatabasePropertySummary) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLocaleLowerCase();
+  const visible = properties.filter(
+    (property) => !needle || property.name.toLocaleLowerCase().includes(needle),
+  );
+  return (
+    <div className="database-pick-property">
+      <label className="database-pick-property-search">
+        <Search size={14} aria-hidden="true" />
+        <input
+          autoFocus
+          value={query}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && visible[0]) {
+              event.preventDefault();
+              onPick(visible[0]);
+            }
+          }}
+        />
+      </label>
+      <div className="database-pick-property-list" role="menu">
+        {visible.map((property) => (
+          <button key={property.id} type="button" role="menuitem" onClick={() => onPick(property)}>
+            {icon ? (
+              <span className="database-pick-property-icon">{icon(property.type)}</span>
+            ) : null}
+            <span>{property.name}</span>
+          </button>
+        ))}
+        {!visible.length ? <p className="database-filter-empty">没有匹配的字段</p> : null}
+      </div>
+    </div>
+  );
+}
 const PERSON_TYPES = new Set(['person', 'created_by', 'last_edited_by']);
 const DATE_TYPES = new Set(['date', 'created_time', 'last_edited_time']);
 
@@ -201,6 +253,7 @@ export function DatabaseFilterPanel({
   organizationId,
   canEdit,
   onChange,
+  propertyIcon,
 }: {
   filters: DatabaseViewFilter[];
   mode: 'and' | 'or';
@@ -208,11 +261,39 @@ export function DatabaseFilterPanel({
   organizationId: string;
   canEdit: boolean;
   onChange: (filters: DatabaseViewFilter[], mode: 'and' | 'or') => void;
+  propertyIcon?: PropertyIcon;
 }) {
   const needsMembers = filters.some((filter) =>
     PERSON_TYPES.has(properties.find((property) => property.id === filter.propertyId)?.type ?? ''),
   );
   const members = useMembers(organizationId, needsMembers);
+  const [picking, setPicking] = useState(false);
+  const addFilterFor = (property: DatabasePropertySummary) => {
+    setPicking(false);
+    onChange(
+      [
+        ...filters,
+        {
+          propertyId: property.id,
+          operator: filterOperatorsFor(property.type)[0] ?? 'contains',
+          value: defaultValue(property),
+        },
+      ],
+      mode,
+    );
+  };
+  if (canEdit && (picking || !filters.length) && properties.length) {
+    return (
+      <div className="database-view-popover database-filter-panel is-picking">
+        <PropertyPickList
+          placeholder="筛选依据…"
+          properties={properties}
+          icon={propertyIcon}
+          onPick={addFilterFor}
+        />
+      </div>
+    );
+  }
   const update = (index: number, next: DatabaseViewFilter) =>
     onChange(
       filters.map((filter, position) => (position === index ? next : filter)),
@@ -227,7 +308,7 @@ export function DatabaseFilterPanel({
           <div className="database-filter-row" key={index}>
             <span className="database-filter-join">
               {index === 0 ? (
-                '当'
+                '条件'
               ) : index === 1 ? (
                 <select
                   aria-label="条件关系"
@@ -313,24 +394,7 @@ export function DatabaseFilterPanel({
       })}
       {!filters.length ? <p className="database-filter-empty">还没有筛选条件。</p> : null}
       {canEdit && properties.length ? (
-        <button
-          type="button"
-          className="database-filter-add"
-          onClick={() => {
-            const property = properties[0]!;
-            onChange(
-              [
-                ...filters,
-                {
-                  propertyId: property.id,
-                  operator: filterOperatorsFor(property.type)[0] ?? 'contains',
-                  value: defaultValue(property),
-                },
-              ],
-              mode,
-            );
-          }}
-        >
+        <button type="button" className="database-filter-add" onClick={() => setPicking(true)}>
           <Plus size={14} /> 添加筛选
         </button>
       ) : null}
@@ -343,15 +407,33 @@ export function DatabaseSortPanel({
   properties,
   canEdit,
   onChange,
+  propertyIcon,
 }: {
   sorts: DatabaseViewSort[];
   properties: DatabasePropertySummary[];
   canEdit: boolean;
   onChange: (sorts: DatabaseViewSort[]) => void;
+  propertyIcon?: PropertyIcon;
 }) {
+  const [picking, setPicking] = useState(false);
   const unused = properties.filter(
     (property) => !sorts.some((sort) => sort.propertyId === property.id),
   );
+  if (canEdit && (picking || !sorts.length) && unused.length) {
+    return (
+      <div className="database-view-popover database-filter-panel is-picking">
+        <PropertyPickList
+          placeholder="排序依据…"
+          properties={unused}
+          icon={propertyIcon}
+          onPick={(property) => {
+            setPicking(false);
+            onChange([...sorts, { propertyId: property.id, direction: 'ascending' }]);
+          }}
+        />
+      </div>
+    );
+  }
   const move = (index: number, offset: number) => {
     const next = [...sorts];
     const [item] = next.splice(index, 1);
@@ -434,13 +516,7 @@ export function DatabaseSortPanel({
       ))}
       {!sorts.length ? <p className="database-filter-empty">还没有排序规则。</p> : null}
       {canEdit && unused.length ? (
-        <button
-          type="button"
-          className="database-filter-add"
-          onClick={() =>
-            onChange([...sorts, { propertyId: unused[0]!.id, direction: 'ascending' }])
-          }
-        >
+        <button type="button" className="database-filter-add" onClick={() => setPicking(true)}>
           <Plus size={14} /> 添加排序
         </button>
       ) : null}

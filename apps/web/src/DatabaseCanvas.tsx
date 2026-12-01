@@ -6697,6 +6697,7 @@ export function DatabaseCanvas({
               properties={snapshot.properties}
               organizationId={snapshot.database.organizationId}
               canEdit={editable}
+              propertyIcon={(type) => propertyTypeIcon(type, 15)}
               onChange={(next, mode) =>
                 void updateViewConfig({
                   ...activeView.config,
@@ -6715,6 +6716,7 @@ export function DatabaseCanvas({
               sorts={viewSorts}
               properties={snapshot.properties}
               canEdit={editable}
+              propertyIcon={(type) => propertyTypeIcon(type, 15)}
               onChange={(next) =>
                 void updateViewConfig({
                   ...activeView.config,

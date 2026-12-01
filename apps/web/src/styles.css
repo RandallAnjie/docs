@@ -16464,3 +16464,131 @@ a:focus-visible,
   color: rgb(55 53 47 / 50%);
   font-size: 14px;
 }
+
+/* ══ Filter / sort menus (Notion) ════════════════════════════════════════ */
+.database-filter-panel.is-picking {
+  width: 260px;
+  padding: 6px;
+}
+.database-pick-property-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 2px 2px 6px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: rgb(55 53 47 / 4%);
+  box-shadow: inset 0 0 0 1px rgb(55 53 47 / 12%);
+  color: rgb(55 53 47 / 45%);
+}
+.database-pick-property-search:focus-within {
+  box-shadow:
+    inset 0 0 0 1px rgb(35 131 226 / 57%),
+    0 0 0 2px rgb(35 131 226 / 20%);
+}
+.database-pick-property-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: rgb(55 53 47);
+  font: inherit;
+  font-size: 14px;
+}
+.database-pick-property-list {
+  display: grid;
+  max-height: 320px;
+  overflow: auto;
+}
+.database-pick-property-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(55 53 47);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 20ms ease-in;
+}
+.database-pick-property-list button:hover,
+.database-pick-property-list button:focus-visible {
+  background: rgb(55 53 47 / 8%);
+}
+.database-pick-property-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  color: rgb(55 53 47 / 55%);
+}
+/* Selects in database menus look like Notion's quiet dropdown buttons. */
+.database-filter-panel select,
+.database-view-popover select,
+.database-view-options select,
+.database-menu-panel select {
+  height: 28px;
+  padding: 0 24px 0 8px;
+  border: 1px solid rgb(55 53 47 / 16%);
+  border-radius: 6px;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5' fill='none' stroke='%2337352f' stroke-opacity='.45' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 8px center;
+  background-repeat: no-repeat;
+  color: rgb(55 53 47);
+  font: inherit;
+  font-size: 14px;
+  appearance: none;
+  cursor: pointer;
+  transition: background-color 20ms ease-in;
+}
+.database-filter-panel select:hover,
+.database-view-popover select:hover,
+.database-view-options select:hover,
+.database-menu-panel select:hover {
+  background-color: rgb(55 53 47 / 4%);
+}
+.database-filter-panel input:not([type='checkbox']) {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid rgb(55 53 47 / 16%);
+  border-radius: 6px;
+  background: rgb(55 53 47 / 2%);
+  font: inherit;
+  font-size: 14px;
+}
+.database-filter-panel input:not([type='checkbox']):focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgb(35 131 226 / 35%);
+}
+.database-filter-join {
+  min-width: 34px;
+  color: rgb(55 53 47 / 65%);
+  font-size: 14px;
+}
+.database-filter-add {
+  color: rgb(55 53 47 / 65%);
+}
+.database-view-popover.database-filter-panel.is-picking {
+  display: block;
+  width: 280px;
+  min-width: 0;
+  padding: 6px;
+}
+.database-view-popover.database-filter-panel .database-pick-property-search input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
