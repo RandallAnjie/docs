@@ -16809,3 +16809,312 @@ a:focus-visible,
     animation-delay: 0ms;
   }
 }
+
+/* ══ "编辑属性" side panel, Notion style ═════════════════════════════════
+   A compact panel beside the table: the page isn't dimmed, rows sit tight
+   at the top, edits save as you go. */
+.database-field-backdrop {
+  background: transparent;
+}
+.database-field-panel {
+  width: min(300px, 96vw);
+  border-left: 0;
+  box-shadow:
+    rgb(15 15 15 / 5%) -1px 0 0,
+    rgb(15 15 15 / 8%) -6px 0 18px;
+  font-size: 14px;
+}
+.database-field-panel > header {
+  height: 44px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid rgb(55 53 47 / 9%);
+}
+.database-field-panel > header strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.database-field-panel > header button {
+  display: grid;
+  place-items: center;
+  color: rgb(55 53 47 / 55%);
+}
+.database-field-panel > header button:hover {
+  background: rgb(55 53 47 / 8%);
+}
+.database-field-panel-body {
+  align-content: start;
+  gap: 12px;
+  padding: 12px 14px 16px;
+}
+.database-field-name,
+.database-field-type,
+.database-field-options,
+.database-field-description,
+.database-field-panel-body > label {
+  gap: 4px;
+}
+.database-field-panel-body input:not([type='checkbox']),
+.database-field-panel-body select,
+.database-field-panel-body textarea,
+.database-field-name input {
+  height: 30px;
+  min-height: 0;
+  padding: 0 8px;
+  border: 1px solid rgb(55 53 47 / 16%);
+  border-radius: 6px;
+  background: rgb(55 53 47 / 2%);
+  color: rgb(55 53 47);
+  font: inherit;
+  font-size: 14px;
+}
+.database-field-panel-body textarea,
+.database-field-description textarea {
+  height: auto;
+  min-height: 52px;
+  padding: 6px 8px;
+}
+.database-field-panel-body input:focus,
+.database-field-panel-body select:focus,
+.database-field-panel-body textarea:focus {
+  border-color: rgb(35 131 226 / 57%);
+  outline: none;
+  box-shadow: 0 0 0 2px rgb(35 131 226 / 20%);
+}
+.database-field-panel-body select {
+  padding-right: 24px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5' fill='none' stroke='%2337352f' stroke-opacity='.45' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 8px center;
+  background-repeat: no-repeat;
+  appearance: none;
+}
+.database-field-option-list {
+  padding: 6px;
+  border-radius: 6px;
+}
+.database-field-option-list input {
+  height: 26px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.database-field-panel-footer {
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-top: 1px solid rgb(55 53 47 / 9%);
+}
+.database-field-panel-footer .danger {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(235 87 87);
+  font-size: 14px;
+}
+.database-field-panel-footer .danger:hover {
+  background: rgb(235 87 87 / 10%);
+}
+.database-field-panel-footer .primary-button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(35 131 226);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 500;
+}
+.database-field-saved {
+  color: rgb(55 53 47 / 45%);
+  font-size: 12px;
+}
+.database-field-type-current {
+  height: 30px;
+  padding: 0 8px;
+  border-color: rgb(55 53 47 / 16%);
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+/* "+ 新建视图": Notion's layout list. */
+.floating-layer.database-add-view-menu {
+  width: 280px;
+  padding: 6px;
+}
+.database-add-view-heading {
+  margin: 4px 8px 6px;
+  color: rgb(55 53 47 / 55%);
+  font-size: 12px;
+  font-weight: 500;
+}
+.database-add-view-menu button {
+  display: grid;
+  grid-template-columns: 20px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(55 53 47);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 20ms ease-in;
+}
+.database-add-view-menu button:hover,
+.database-add-view-menu button:focus-visible {
+  background: rgb(55 53 47 / 8%);
+}
+.database-add-view-menu button svg {
+  color: rgb(55 53 47 / 65%);
+}
+.database-add-view-menu button small {
+  overflow: hidden;
+  color: rgb(55 53 47 / 45%);
+  font-size: 12px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ══ Map view ═════════════════════════════════════════════════════════════ */
+.database-map-canvas.is-live {
+  position: relative;
+  display: block;
+  height: 460px;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid rgb(55 53 47 / 9%);
+  border-radius: 6px;
+  background: #e8eef2;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.database-map-canvas.is-live:active {
+  cursor: grabbing;
+}
+.database-map-tile {
+  position: absolute;
+  width: 256px;
+  height: 256px;
+  pointer-events: none;
+}
+.database-map-pin {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(235 87 87);
+  transform: translate(-11px, -22px);
+  cursor: pointer;
+}
+.database-map-pin svg {
+  fill: #fff;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 35%));
+}
+.database-map-pin span {
+  max-width: 160px;
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow:
+    rgb(15 15 15 / 10%) 0 0 0 1px,
+    rgb(15 15 15 / 10%) 0 2px 4px;
+  color: rgb(55 53 47);
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.database-map-zoom {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow:
+    rgb(15 15 15 / 10%) 0 0 0 1px,
+    rgb(15 15 15 / 10%) 0 2px 4px;
+}
+.database-map-zoom button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: rgb(55 53 47);
+  cursor: pointer;
+}
+.database-map-zoom button + button {
+  border-top: 1px solid rgb(55 53 47 / 9%);
+}
+.database-map-zoom button:hover {
+  background: rgb(55 53 47 / 8%);
+}
+.database-map-attribution {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 1px 6px;
+  background: rgb(255 255 255 / 80%);
+  color: rgb(55 53 47 / 70%);
+  font-size: 11px;
+  text-decoration: none;
+}
+.database-map-unlocated {
+  margin: 8px 2px 0;
+  color: rgb(55 53 47 / 50%);
+  font-size: 13px;
+}
+.database-requirement-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-top: 10px;
+  padding: 0 10px;
+  border: 1px solid rgb(55 53 47 / 16%);
+  border-radius: 6px;
+  background: #fff;
+  color: rgb(55 53 47);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.database-requirement-action:hover {
+  background: rgb(55 53 47 / 6%);
+}
+.database-field-panel-body > button:not(.database-field-type-current) {
+  justify-self: start;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(55 53 47 / 80%);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.database-field-panel-body > button:not(.database-field-type-current):hover {
+  background: rgb(55 53 47 / 8%);
+}
+.database-field-advanced > summary {
+  color: rgb(55 53 47 / 65%);
+  font-size: 13px;
+  cursor: pointer;
+}

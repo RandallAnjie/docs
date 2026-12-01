@@ -153,6 +153,7 @@ import {
 import { DatabaseAutomationDialog } from './AutomationBuilder';
 import { Floating } from './floating';
 import { navigateToPage } from './navigation';
+import { DatabaseMap, type MapPoint } from './DatabaseMap';
 import { PeekBodyContext } from './peek-context';
 import { useDismissable } from './dismissable';
 import { matchesMediaQuery } from './sidebar-chrome';
@@ -238,20 +239,35 @@ function propertyTypeIcon(type: DatabasePropertyType, size = 14) {
 
 const VIEW_META: Record<
   DatabaseViewType,
-  { label: string; icon: (props: { size?: number }) => ReactNode }
+  { label: string; hint: string; icon: (props: { size?: number }) => ReactNode }
 > = {
-  table: { label: '表格', icon: Table2 },
-  board: { label: '看板', icon: KanbanSquare },
-  timeline: { label: '时间线', icon: Columns3 },
-  calendar: { label: '日历', icon: CalendarDays },
-  list: { label: '列表', icon: List },
-  gallery: { label: '画廊', icon: GalleryHorizontal },
-  chart: { label: '图表', icon: BarChart3 },
-  dashboard: { label: '仪表盘', icon: LayoutDashboard },
-  form: { label: '表单', icon: ListPlus },
-  feed: { label: 'Feed', icon: Rss },
-  map: { label: '地图', icon: MapPinned },
+  table: { label: '表格', hint: '行与列', icon: Table2 },
+  board: { label: '看板', hint: '按状态分组的卡片', icon: KanbanSquare },
+  timeline: { label: '时间线', hint: '按日期排布的条形', icon: Columns3 },
+  calendar: { label: '日历', hint: '按月查看日期', icon: CalendarDays },
+  list: { label: '列表', hint: '简洁的页面列表', icon: List },
+  gallery: { label: '画廊', hint: '带封面的卡片网格', icon: GalleryHorizontal },
+  chart: { label: '图表', hint: '柱状、折线、饼图', icon: BarChart3 },
+  feed: { label: '动态', hint: '像信息流一样阅读', icon: Rss },
+  map: { label: '地图', hint: '按地点显示', icon: MapPinned },
+  form: { label: '表单', hint: '收集新记录', icon: ListPlus },
+  dashboard: { label: '仪表盘', hint: '多个图表与数字', icon: LayoutDashboard },
 };
+
+/** The order Notion lists layouts in. */
+const VIEW_ORDER: DatabaseViewType[] = [
+  'table',
+  'board',
+  'timeline',
+  'calendar',
+  'list',
+  'gallery',
+  'chart',
+  'feed',
+  'map',
+  'form',
+  'dashboard',
+];
 
 function emptyCellValue(property: DatabasePropertySummary): JsonValue {
   if (property.type === 'checkbox') return false;
@@ -4131,32 +4147,73 @@ function MapDatabaseView(props: DatabaseViewProps) {
   const placeProperty =
     props.allProperties.find((property) => property.id === props.view.config.placePropertyId) ??
     places[0];
+  const [adding, setAdding] = useState(false);
   if (!placeProperty)
     return (
-      <ViewRequirement icon={<MapPinned size={24} />} text="添加地点属性后即可使用地图视图。" />
+      <div className="database-view-requirement">
+        <MapPinned size={24} />
+        <p>地图视图按记录的地点显示。先添加一个地点属性。</p>
+        {props.canEdit && props.createProperty ? (
+          <button
+            type="button"
+            className="database-requirement-action"
+            disabled={adding}
+            onClick={() => {
+              setAdding(true);
+              void props
+                .createProperty?.({ name: '地点', type: 'place', config: {} })
+                .finally(() => setAdding(false));
+            }}
+          >
+            <Plus size={14} /> 添加地点属性
+          </button>
+        ) : null}
+      </div>
     );
+  const located: MapPoint[] = [];
+  const unlocated: DatabaseRowSummary[] = [];
+  for (const row of props.rows) {
+    const value = row.values[placeProperty.id];
+    const place = value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+    if (place && typeof place.latitude === 'number' && typeof place.longitude === 'number') {
+      located.push({
+        id: row.id,
+        title: rowTitle(row, props.properties),
+        subtitle: typeof place.name === 'string' ? place.name : '',
+        latitude: place.latitude,
+        longitude: place.longitude,
+      });
+    } else unlocated.push(row);
+  }
+  const open = (rowId: string) => {
+    const row = props.rows.find((candidate) => candidate.id === rowId);
+    if (!row) return;
+    if (props.onExpandRow) props.onExpandRow(row);
+    else navigateToPage(row.pageId);
+  };
   return (
     <div className="database-map-view">
-      <PropertyPicker
-        label="地点"
-        value={placeProperty.id}
-        properties={places}
-        onChange={(placePropertyId) =>
-          void props.updateViewConfig({ ...props.view.config, placePropertyId })
-        }
-      />
-      <div className="database-map-canvas">
-        <MapPinned size={34} />
-        <p>地点数据视图</p>
-      </div>
-      {props.rows
-        .filter((row) => row.values[placeProperty.id])
-        .map((row) => (
-          <a key={row.id} href={`/p/${encodeURIComponent(row.pageId)}`}>
-            <MapPinned size={14} /> {rowTitle(row, props.properties)}
-            <span>{valueText(row.values[placeProperty.id])}</span>
-          </a>
-        ))}
+      {places.length > 1 ? (
+        <PropertyPicker
+          label="地点"
+          value={placeProperty.id}
+          properties={places}
+          onChange={(placePropertyId) =>
+            void props.updateViewConfig({ ...props.view.config, placePropertyId })
+          }
+        />
+      ) : null}
+      {located.length ? (
+        <DatabaseMap points={located} onOpen={open} />
+      ) : (
+        <div className="database-view-requirement">
+          <MapPinned size={24} />
+          <p>还没有记录填写「{placeProperty.name}」。填写后会显示在地图上。</p>
+        </div>
+      )}
+      {unlocated.length && located.length ? (
+        <p className="database-map-unlocated">{unlocated.length} 条记录还没有地点</p>
+      ) : null}
     </div>
   );
 }
@@ -5002,16 +5059,19 @@ function PropertyDialog({
       active = false;
     };
   }, [relationProperties, relationPropertyId, targetDatabaseId, type]);
+  const closeRef = useRef<() => void>(() => onClose());
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') closeRef.current();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
+  }, []);
+  // Existing fields save as you edit (Notion has no confirm button); a new
+  // field is created with the "创建属性" button.
+  const persist = async (close: boolean) => {
+    if (busy && close) return;
+    if (!name.trim()) return;
     setBusy(true);
     setError(null);
     const config: Record<string, JsonValue> = { ...(property?.config ?? {}) };
@@ -5070,13 +5130,63 @@ function PropertyDialog({
       if (property) await updateDatabaseProperty(databaseId, property.id, { name, config });
       else await createDatabaseProperty(databaseId, { name, type, config });
       await onChanged();
-      onClose();
+      if (close) onClose();
+      else setSavedAt(Date.now());
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '无法保存属性');
     } finally {
       setBusy(false);
     }
   };
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    await persist(true);
+  };
+  const [savedAt, setSavedAt] = useState(0);
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
+  const autosaveTimer = useRef<number | null>(null);
+  const editedOnce = useRef(false);
+  useEffect(() => {
+    if (!property) return;
+    if (!editedOnce.current) {
+      editedOnce.current = true;
+      return;
+    }
+    if (autosaveTimer.current !== null) window.clearTimeout(autosaveTimer.current);
+    autosaveTimer.current = window.setTimeout(() => {
+      autosaveTimer.current = null;
+      void persistRef.current(false);
+    }, 600);
+  }, [
+    name,
+    options,
+    expression,
+    description,
+    includeTime,
+    includeRange,
+    prefix,
+    calculation,
+    targetPropertyId,
+    relationPropertyId,
+    buttonLabel,
+    buttonAction,
+    buttonTargetPropertyId,
+    buttonValue,
+    buttonIncrement,
+    buttonUrl,
+  ]);
+  // Closing saves anything still waiting.
+  const close = () => {
+    if (property && autosaveTimer.current !== null && name.trim()) {
+      window.clearTimeout(autosaveTimer.current);
+      autosaveTimer.current = null;
+      void persistRef.current(true);
+      return;
+    }
+    onClose();
+  };
+  closeRef.current = close;
   const remove = async () => {
     if (!property || property.type === 'title') return;
     if (
@@ -5127,7 +5237,7 @@ function PropertyDialog({
         className="database-field-backdrop"
         type="button"
         aria-label="关闭字段设置"
-        onClick={onClose}
+        onClick={close}
       />
       <form
         className="database-field-panel"
@@ -5137,9 +5247,9 @@ function PropertyDialog({
         onSubmit={(event) => void submit(event)}
       >
         <header>
-          <strong>{property ? '字段配置' : '新增字段'}</strong>
-          <button type="button" onClick={onClose} aria-label="关闭">
-            ×
+          <strong>{property ? '编辑属性' : '新建属性'}</strong>
+          <button type="button" onClick={close} aria-label="关闭">
+            <X size={16} />
           </button>
         </header>
         <div className="database-field-panel-body">
@@ -5497,85 +5607,19 @@ function PropertyDialog({
           ) : (
             <span />
           )}
-          <button className="primary-button" type="submit" disabled={busy}>
-            {busy ? '保存中…' : '确定'}
-          </button>
+          {property ? (
+            <small className="database-field-saved" aria-live="polite">
+              {busy ? '正在保存…' : savedAt ? '已保存' : ''}
+            </small>
+          ) : (
+            <button className="primary-button" type="submit" disabled={busy}>
+              {busy ? '创建中…' : '创建属性'}
+            </button>
+          )}
         </footer>
       </form>
     </>,
     document.body,
-  );
-}
-
-function ViewDialog({
-  databaseId,
-  onClose,
-  onCreated,
-}: {
-  databaseId: string;
-  onClose: () => void;
-  onCreated: (view: DatabaseViewSummary) => Promise<void>;
-}) {
-  const [name, setName] = useState('新视图');
-  const [type, setType] = useState<DatabaseViewType>('table');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const { view } = await createDatabaseView(databaseId, { name, type });
-      await onCreated(view);
-      onClose();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '无法创建视图');
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="dialog-backdrop" role="presentation">
-      <form className="rdocs-dialog database-dialog" onSubmit={(event) => void submit(event)}>
-        <h2>新建视图</h2>
-        <label>
-          视图名称
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            autoFocus
-            maxLength={100}
-          />
-        </label>
-        <div className="database-view-type-grid">
-          {Object.entries(VIEW_META).map(([viewType, meta]) => {
-            const Icon = meta.icon;
-            return (
-              <button
-                className={type === viewType ? 'active' : ''}
-                type="button"
-                key={viewType}
-                onClick={() => {
-                  setType(viewType as DatabaseViewType);
-                  if (name === '新视图') setName(meta.label);
-                }}
-              >
-                <Icon size={18} /> {meta.label}
-              </button>
-            );
-          })}
-        </div>
-        {error ? <p className="dialog-error">{error}</p> : null}
-        <div className="dialog-actions">
-          <button type="button" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary-button" type="submit" disabled={busy}>
-            {busy ? '创建中…' : '创建视图'}
-          </button>
-        </div>
-      </form>
-    </div>
   );
 }
 
@@ -5949,6 +5993,26 @@ export function DatabaseCanvas({
     null,
   );
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
+  const [addViewAnchor, setAddViewAnchor] = useState<HTMLButtonElement | null>(null);
+  const [creatingView, setCreatingView] = useState(false);
+  // Notion's "+" next to the tabs: pick a layout, the view exists at once.
+  const addView = async (type: DatabaseViewType) => {
+    if (creatingView) return;
+    setCreatingView(true);
+    try {
+      const { view } = await createDatabaseView(snapshot.database.id, {
+        name: VIEW_META[type].label,
+        type,
+      });
+      setViewDialogOpen(false);
+      await refresh();
+      setActiveViewId(view.id);
+    } catch (reason) {
+      showToast(reason instanceof Error ? reason.message : '无法创建视图');
+    } finally {
+      setCreatingView(false);
+    }
+  };
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [viewPanel, setViewPanel] = useState<
     'filter' | 'sort' | 'group' | 'fields' | 'more' | null
@@ -6472,14 +6536,43 @@ export function DatabaseCanvas({
             );
           })}
           {editable ? (
-            <button
-              type="button"
-              className="database-add-view"
-              aria-label="新建视图"
-              onClick={() => setViewDialogOpen(true)}
-            >
-              <Plus size={14} />
-            </button>
+            <>
+              <button
+                ref={setAddViewAnchor}
+                type="button"
+                className="database-add-view"
+                aria-label="新建视图"
+                aria-expanded={viewDialogOpen}
+                onClick={() => setViewDialogOpen((open) => !open)}
+              >
+                <Plus size={14} />
+              </button>
+              <Floating
+                anchor={addViewAnchor}
+                open={viewDialogOpen}
+                onClose={() => setViewDialogOpen(false)}
+                className="database-add-view-menu"
+              >
+                <p className="database-add-view-heading">新建视图</p>
+                {VIEW_ORDER.map((type) => {
+                  const meta = VIEW_META[type];
+                  const Icon = meta.icon;
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      role="menuitem"
+                      disabled={creatingView}
+                      onClick={() => void addView(type)}
+                    >
+                      <Icon size={16} />
+                      <span>{meta.label}</span>
+                      <small>{meta.hint}</small>
+                    </button>
+                  );
+                })}
+              </Floating>
+            </>
           ) : null}
         </div>
         <div className="database-toolbar">
@@ -6925,16 +7018,7 @@ export function DatabaseCanvas({
           onChanged={refresh}
         />
       ) : null}
-      {viewDialogOpen ? (
-        <ViewDialog
-          databaseId={snapshot.database.id}
-          onClose={() => setViewDialogOpen(false)}
-          onCreated={async (view) => {
-            await refresh();
-            setActiveViewId(view.id);
-          }}
-        />
-      ) : null}
+
       {trashOpen ? (
         <DatabaseTrashDialog
           snapshot={archivedSnapshot}
