@@ -5,6 +5,7 @@ import type { RevisionKind, RevisionSummary } from '@rdocs/shared';
 
 import { createRevision, getRevisionSnapshot, listRevisions, restoreRevision } from './api';
 import { confirmDialog } from './dialogs';
+import { requestPageReopen, suspendPageCollaboration } from './navigation';
 import { diffRevisionLines, textFromYjsSnapshot, type RevisionDiffLine } from './revision-diff';
 
 const revisionDateFormatter = new Intl.DateTimeFormat('zh-CN', {
@@ -102,8 +103,15 @@ export function RevisionPanel({
     setRestoreAttempt(attempt);
     try {
       await flushDocument();
-      await restoreRevision(revision.id, attempt.idempotencyKey);
-      window.location.reload();
+      // Cut the live session first: otherwise this tab's copy of the page
+      // would be merged back into the restored version as it reconnects.
+      suspendPageCollaboration();
+      try {
+        await restoreRevision(revision.id, attempt.idempotencyKey);
+      } finally {
+        requestPageReopen();
+      }
+      setRestoringId(null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '无法恢复版本');
       setRestoringId(null);

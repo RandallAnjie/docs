@@ -135,6 +135,7 @@ import {
   searchPages,
   getAuthSession,
   getCollabTicket,
+  getPage,
   getPublicSite,
   getPublicShare,
   listPages,
@@ -169,6 +170,7 @@ import { BlockGapParagraphs } from './editor-block-gaps';
 import { EditorTableControls } from './EditorTableControls';
 import { HttpCollaborationTransport } from './http-collaboration';
 import { PeekBodyContext } from './peek-context';
+import { clearCachedRequest } from './request-cache';
 import {
   LOCAL_DOC_HYDRATE_MS,
   prefetchPageOpen,
@@ -233,7 +235,12 @@ import {
   installInAppNavigation,
   navigateHome,
   navigateToPage,
+  navigateToSettings,
+  COLLAB_SUSPEND_EVENT,
+  PAGE_REOPEN_EVENT,
+  PAGES_CHANGED_EVENT,
   pageIdFromPath,
+  requestPageReopen,
   useAppLocation,
 } from './navigation';
 import { LandingPage } from './LandingPage';
@@ -1035,11 +1042,7 @@ function InvitationAcceptance({ token, identity }: { token: string; identity: Lo
         <h1>{state === 'accepted' ? '欢迎加入' : state === 'error' ? '邀请不可用' : '正在加入'}</h1>
         <p>{message}</p>
         {state !== 'accepting' ? (
-          <button
-            className="primary-button"
-            type="button"
-            onClick={() => window.location.assign('/')}
-          >
+          <button className="primary-button" type="button" onClick={() => navigateHome()}>
             进入 Rdocs
           </button>
         ) : (
@@ -1072,6 +1075,10 @@ function TenantHome({
   const [settingsOpen, setSettingsOpen] = useState(
     () => new URLSearchParams(window.location.search).get('settings') === '1',
   );
+  const homeLocation = useAppLocation();
+  useEffect(() => {
+    if (new URLSearchParams(homeLocation.search).get('settings') === '1') setSettingsOpen(true);
+  }, [homeLocation.search]);
   const [discoveryTab, setDiscoveryTab] = useState<DiscoveryTab | null>(null);
   const [workspaceAction, setWorkspaceAction] = useState<'create' | 'join' | null>(null);
   const [creatingPage, setCreatingPage] = useState<
@@ -2219,6 +2226,10 @@ function DocumentWorkspace({
   const titleSaveRunning = useRef(false);
   const sidebarNavigation = useRef<HTMLElement>(null);
   const httpTransportRef = useRef<HttpCollaborationTransport | null>(null);
+  const collabSessionRef = useRef<{
+    provider: WebsocketProvider;
+    transport: HttpCollaborationTransport;
+  } | null>(null);
   const editorRef = useRef<Editor | null>(null);
   const attachmentPanelRef = useRef<AttachmentPanelHandle>(null);
   const pageRef = useRef(page);
@@ -2632,7 +2643,7 @@ function DocumentWorkspace({
         } else if (state === 'rebased') {
           terminalError = true;
           setConnection('connecting');
-          window.location.reload();
+          requestPageReopen();
         } else if (state === 'forbidden') {
           httpSynced = false;
           terminalError = true;
@@ -2649,6 +2660,7 @@ function DocumentWorkspace({
     });
     httpTransport.setSocketLive(true);
     void httpTransport.start();
+    collabSessionRef.current = { provider, transport: httpTransport };
     const publish = () => {
       if (disposed) return;
       setCollab({ ydoc, provider, pageId: page.id });
@@ -2665,6 +2677,7 @@ function DocumentWorkspace({
     return () => {
       disposed = true;
       if (httpTransportRef.current === httpTransport) httpTransportRef.current = null;
+      if (collabSessionRef.current?.provider === provider) collabSessionRef.current = null;
       provider.awareness.off('change', updateCollaborators);
       window.setTimeout(() => {
         httpTransport.stop();
@@ -2686,6 +2699,63 @@ function DocumentWorkspace({
   const flushDocument = useCallback(async () => {
     await httpTransportRef.current?.flushNow();
   }, []);
+
+  // Reopen the current page in place (new generation and ticket) instead of
+  // reloading the app. The old session is cut first so its stale document
+  // can't flow back into the new generation; the new one connects itself.
+  useEffect(() => {
+    let running = false;
+    const suspend = () => {
+      const session = collabSessionRef.current;
+      if (!session) return;
+      session.transport.stop();
+      session.provider.disconnect();
+      setCollab(null);
+    };
+    const reopen = () => {
+      if (running) return;
+      running = true;
+      suspend();
+      const pageId = pageRef.current.id;
+      clearCachedRequest(`page:${pageId}`);
+      setConnection('connecting');
+      void Promise.all([
+        getPage(pageId),
+        renewTicket
+          ? renewTicket().then((value) => ({ ticket: value }))
+          : getCollabTicket(pageId, identity),
+      ])
+        .then(([{ page: fresh }, { ticket: freshTicket }]) => {
+          if (pageRef.current.id !== pageId) return;
+          setPage(fresh);
+          setTicket(freshTicket);
+          setTitle(fresh.title);
+          latestTitle.current = fresh.title;
+          savedTitle.current = fresh.title;
+          setPages((current) => mergePageIntoList(current, fresh));
+        })
+        .catch((reason: unknown) => {
+          setPageActionError(reason instanceof Error ? reason.message : '页面重新打开失败');
+          collabSessionRef.current?.provider.connect();
+        })
+        .finally(() => {
+          running = false;
+        });
+    };
+    const refreshTree = () => {
+      void listPages(pageRef.current.spaceId)
+        .then(({ pages: fresh }) => setPages(fresh))
+        .catch(() => undefined);
+    };
+    window.addEventListener(PAGE_REOPEN_EVENT, reopen);
+    window.addEventListener(COLLAB_SUSPEND_EVENT, suspend);
+    window.addEventListener(PAGES_CHANGED_EVENT, refreshTree);
+    return () => {
+      window.removeEventListener(PAGE_REOPEN_EVENT, reopen);
+      window.removeEventListener(COLLAB_SUSPEND_EVENT, suspend);
+      window.removeEventListener(PAGES_CHANGED_EVENT, refreshTree);
+    };
+  }, [identity, renewTicket]);
 
   const flushTitle = useCallback(async () => {
     if (titleSaveRunning.current) return;
@@ -2840,8 +2910,11 @@ function DocumentWorkspace({
     setPageActionError(null);
     try {
       await flushDocument();
-      await movePage(page.id, { parentId: moveParentId || null });
-      window.location.reload();
+      const { page: moved } = await movePage(page.id, { parentId: moveParentId || null });
+      setPage((current) => ({ ...current, parentId: moved.parentId }));
+      setPages((await listPages(page.spaceId)).pages);
+      setMoveDialogOpen(false);
+      setPageActionBusy(false);
     } catch (reason) {
       setPageActionError(reason instanceof Error ? reason.message : '无法移动页面');
       setPageActionBusy(false);
@@ -3105,7 +3178,7 @@ function DocumentWorkspace({
                 }}
                 onCreated={() => navigateHome()}
                 onJoined={() => navigateHome()}
-                onOpenSettings={() => window.location.assign('/?settings=1')}
+                onOpenSettings={() => navigateToSettings()}
                 onLogout={onLogout}
               />
             )}
@@ -3582,11 +3655,7 @@ function DocumentWorkspace({
                 organizationName={
                   activeOrganization?.name ?? (renewTicket ? '只读分享' : undefined)
                 }
-                onOpenSettings={
-                  onLogout && !renewTicket
-                    ? () => window.location.assign('/?settings=1')
-                    : undefined
-                }
+                onOpenSettings={onLogout && !renewTicket ? () => navigateToSettings() : undefined}
                 onLogout={onLogout}
               />
             </div>
@@ -3677,17 +3746,26 @@ function DocumentWorkspace({
               ) : null}
               <div className={collab && !collabReady ? 'document-switch-hold' : undefined}>
                 {isSwitching || (collab && !collabReady) ? (
-                  <div className="document-switch-progress" aria-live="polite">
-                    <i />
-                    <span className="sr-only">正在打开页面…</span>
-                  </div>
+                  <>
+                    <div className="document-switch-progress" aria-live="polite">
+                      <i />
+                      <span className="sr-only">正在打开页面…</span>
+                    </div>
+                    <div className="document-switch-skeleton" aria-hidden="true">
+                      <span className="skeleton-line wide" />
+                      <span className="skeleton-line" />
+                      <span className="skeleton-line short" />
+                    </div>
+                  </>
                 ) : null}
                 {database && database.database.pageId === page.id ? (
                   <Suspense
                     fallback={
-                      <div className="editor-loading" aria-live="polite">
-                        <div className="loading-mark" />
-                        <span>正在打开数据库…</span>
+                      <div className="editor-loading editor-loading-skeleton" aria-live="polite">
+                        <span className="skeleton-line wide" />
+                        <span className="skeleton-line" />
+                        <span className="skeleton-line short" />
+                        <span className="sr-only">正在打开数据库…</span>
                       </div>
                     }
                   >
@@ -3737,9 +3815,11 @@ function DocumentWorkspace({
                     publicSiteSlug={publicSite?.slug}
                   />
                 ) : (
-                  <div className="editor-loading" aria-live="polite">
-                    <div className="loading-mark" />
-                    <span>正在打开页面…</span>
+                  <div className="editor-loading editor-loading-skeleton" aria-live="polite">
+                    <span className="skeleton-line wide" />
+                    <span className="skeleton-line" />
+                    <span className="skeleton-line short" />
+                    <span className="sr-only">正在打开页面…</span>
                   </div>
                 )}
               </div>
@@ -3820,7 +3900,7 @@ function DocumentWorkspace({
             onClose={() => setAppearanceDialogOpen(false)}
             onSaved={(updated) => {
               if (updated.isLocked !== page.isLocked) {
-                window.location.reload();
+                requestPageReopen();
                 return;
               }
               setPage(updated);

@@ -40,7 +40,7 @@ import {
   updatePageAppearance,
 } from './api';
 import { confirmDialog, emojiDialog } from './dialogs';
-import { navigateHome } from './navigation';
+import { navigateHome, navigateToPage, navigateToSettings, notifyPagesChanged } from './navigation';
 import { searchShortcutLabel } from './sidebar-chrome';
 import {
   canManagePageStructure,
@@ -332,7 +332,7 @@ export function DiscoveryDialog({
         ? `${label}完成 ${completed} 项，失败 ${failures.length} 项：${failures[0]?.message ?? '未知错误'}`
         : `${label}完成 ${completed} 项`,
     );
-    if (completed && structural) window.setTimeout(() => window.location.reload(), 900);
+    if (completed && structural) notifyPagesChanged();
   };
 
   const commands = [
@@ -383,7 +383,10 @@ export function DiscoveryDialog({
       description: '管理当前工作区',
       icon: <Command size={15} />,
       label: '工作区设置',
-      run: () => window.location.assign('/?settings=1'),
+      run: () => {
+        onClose();
+        navigateToSettings();
+      },
     },
   ];
 
@@ -465,8 +468,10 @@ export function DiscoveryDialog({
                     event.preventDefault();
                     if (query.trim() && searchResults.length) {
                       const picked = searchResults[resultIndex % searchResults.length];
-                      if (picked)
-                        window.location.assign(`/p/${encodeURIComponent(picked.page.id)}`);
+                      if (picked) {
+                        onClose();
+                        navigateToPage(picked.page.id);
+                      }
                       return;
                     }
                     commands[commandIndex % commands.length]?.run();
