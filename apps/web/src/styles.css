@@ -5221,27 +5221,28 @@ button.page-icon-display:hover {
   margin: 1.5em 0;
   -webkit-overflow-scrolling: touch;
 }
-.rdocs-editor table {
+/* Document tables only — an inline database's table has its own layout. */
+.rdocs-editor table:not(.database-table) {
   width: max-content;
   min-width: 100%;
   border-collapse: collapse;
   table-layout: auto;
 }
-.rdocs-editor th,
-.rdocs-editor td {
+.rdocs-editor table:not(.database-table) th,
+.rdocs-editor table:not(.database-table) td {
   position: relative;
   min-width: 90px;
   border: 1px solid #dcd8d0;
   padding: 7px 9px;
   vertical-align: top;
 }
-.rdocs-editor th {
+.rdocs-editor table:not(.database-table) th {
   background: #f1eee8;
   font-weight: 700;
   text-align: left;
 }
-.rdocs-editor th p,
-.rdocs-editor td p {
+.rdocs-editor table:not(.database-table) th p,
+.rdocs-editor table:not(.database-table) td p {
   margin: 0;
 }
 .rdocs-editor .selectedCell::after {
@@ -16591,4 +16592,142 @@ a:focus-visible,
   border: 0;
   background: transparent;
   box-shadow: none;
+}
+
+/* ══ Share: a popover under the Share button, not a dimmed modal (Notion) ═ */
+.dialog-backdrop:has(> .share-dialog) {
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 48px 12px 0 0;
+  background: transparent;
+  backdrop-filter: none;
+}
+.rdocs-dialog.share-dialog {
+  width: min(480px, calc(100vw - 24px));
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  padding: 14px 14px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: var(--n-menu-shadow);
+  animation: none;
+}
+.share-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.share-dialog > p {
+  display: none;
+}
+.share-dialog,
+.share-dialog button,
+.share-dialog select,
+.share-dialog input {
+  font-size: 14px;
+}
+.share-dialog select,
+.share-dialog input:not([type='checkbox']) {
+  height: 32px;
+  padding: 0 26px 0 10px;
+  border: 1px solid rgb(55 53 47 / 16%);
+  border-radius: 6px;
+  background-color: rgb(55 53 47 / 2%);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5' fill='none' stroke='%2337352f' stroke-opacity='.45' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 9px center;
+  background-repeat: no-repeat;
+  color: rgb(55 53 47);
+  appearance: none;
+}
+.share-dialog input:not([type='checkbox']) {
+  padding-right: 10px;
+  background-image: none;
+}
+/* Invite: Notion's blue button next to the people field. */
+.share-dialog .page-invite-form .primary-button {
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(35 131 226);
+  color: #fff;
+  font-weight: 500;
+  box-shadow: none;
+}
+.share-dialog .page-invite-form .primary-button:hover {
+  background: rgb(0 117 211);
+}
+.share-dialog .page-invite-form .primary-button:disabled {
+  background: rgb(35 131 226 / 45%);
+}
+/* Footer: no Close button (Esc / click outside); quiet bordered buttons. */
+.share-dialog .dialog-actions {
+  justify-content: flex-end;
+  gap: 6px;
+  margin: 10px -14px 0;
+  padding: 10px 14px 0;
+  border-top: 1px solid rgb(55 53 47 / 9%);
+}
+.share-dialog .dialog-actions > button:first-child {
+  display: none;
+}
+.share-dialog .dialog-actions > button,
+.share-dialog .dialog-actions > .primary-button {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgb(55 53 47 / 16%);
+  border-radius: 6px;
+  background: #fff;
+  color: rgb(55 53 47);
+  font-weight: 500;
+  box-shadow: none;
+}
+.share-dialog .dialog-actions > button:hover {
+  background: rgb(55 53 47 / 6%);
+}
+.share-dialog .share-link-settings {
+  margin: 12px -14px 0;
+  padding: 12px 14px 0;
+  border-top: 1px solid rgb(55 53 47 / 9%);
+}
+.share-dialog .share-link-settings small,
+.share-dialog .page-invite-list small {
+  font-size: 12px;
+}
+.share-dialog .share-link-create button {
+  height: 32px;
+  border-radius: 6px;
+}
+.rdocs-dialog.share-dialog .dialog-actions > button,
+.rdocs-dialog.share-dialog .dialog-actions > button.primary-button,
+.rdocs-dialog.share-dialog .share-link-create button {
+  min-height: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid rgb(55 53 47 / 16%);
+  border-radius: 6px;
+  background: #fff;
+  color: rgb(55 53 47);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 28px;
+  box-shadow: none;
+}
+.rdocs-dialog.share-dialog .dialog-actions > button:hover,
+.rdocs-dialog.share-dialog .share-link-create button:hover {
+  background: rgb(55 53 47 / 6%);
+}
+.rdocs-dialog.share-dialog .page-invite-form .primary-button,
+.rdocs-dialog.share-dialog .page-invite-form select {
+  height: 32px;
+  min-height: 0;
+}
+.rdocs-dialog.share-dialog .share-link-create select,
+.rdocs-dialog.share-dialog .share-link-create input {
+  height: 32px;
+  min-height: 0;
+}
+.rdocs-dialog.share-dialog .share-link-create button {
+  height: 32px;
 }
