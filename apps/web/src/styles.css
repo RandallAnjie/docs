@@ -16428,3 +16428,39 @@ a:focus-visible,
 .rdocs-block-controls[data-node='listItem'] {
   transform: translateX(-22px);
 }
+
+/* ══ Side peek: the row page's body, editable in place (Notion) ══════════ */
+.database-record-drawer {
+  width: min(720px, 94vw);
+}
+.database-peek-editor {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid rgb(55 53 47 / 9%);
+}
+.database-peek-editor .rdocs-editor,
+.database-peek-editor .rdocs-editor.ProseMirror {
+  min-height: 160px;
+  margin-left: 0;
+  padding-right: 0;
+  padding-left: 0;
+}
+/* The handle gutter is the peek's own 48px margin. */
+@media (hover: hover) and (min-width: 768px) {
+  .database-peek-editor .rdocs-editor.ProseMirror {
+    margin-left: -48px;
+    padding-left: 48px;
+  }
+}
+.database-peek-editor .page-upload-progress {
+  position: sticky;
+  bottom: 12px;
+}
+.database-peek-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+  color: rgb(55 53 47 / 50%);
+  font-size: 14px;
+}
