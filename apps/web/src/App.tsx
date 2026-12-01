@@ -151,6 +151,7 @@ import {
   recordPublicSiteEvent,
   setOfflinePin,
   setPageFavorite,
+  setPageSidebarExpanded,
   updateSpace,
   updatePageAppearance,
   updatePageTitle,
@@ -169,6 +170,7 @@ import { ChunkingWebSocket } from './chunking-websocket';
 import { BlockGapParagraphs } from './editor-block-gaps';
 import { EditorTableControls } from './EditorTableControls';
 import { HttpCollaborationTransport } from './http-collaboration';
+import { useSpaceLive } from './database-live';
 import { PeekBodyContext } from './peek-context';
 import { clearCachedRequest } from './request-cache';
 import {
@@ -210,9 +212,11 @@ import {
   ancestorPageIds,
   buildPageTree,
   descendantPageIds,
+  collapsedTreeIds,
   movePageInList,
   pageBreadcrumbItems,
   pageTreeDropTarget,
+  withSidebarExpanded,
   type PageTreeDropZone,
   type PageTreeMoveTarget,
   type PageTreeNode,
@@ -1084,7 +1088,10 @@ function TenantHome({
   const [creatingPage, setCreatingPage] = useState<
     { spaceId: string; parentId: string | null } | undefined
   >(undefined);
-  const [collapsedPageIds, setCollapsedPageIds] = useState<ReadonlySet<string>>(new Set());
+  const collapsedPageIds = useMemo(
+    () => collapsedTreeIds(Object.values(pagesBySpace).flat()),
+    [pagesBySpace],
+  );
   const [trashSpace, setTrashSpace] = useState<SpaceSummary | null>(null);
   const [accessSpace, setAccessSpace] = useState<SpaceSummary | null>(null);
   const [markdownSpaceId, setMarkdownSpaceId] = useState<string | null>(null);
@@ -1269,14 +1276,27 @@ function TenantHome({
     }
   };
 
+  // Open/closed is the page's own, shared state: save it for everyone.
   const togglePage = (pageId: string) => {
-    setCollapsedPageIds((current) => {
-      const next = new Set(current);
-      if (next.has(pageId)) next.delete(pageId);
-      else next.add(pageId);
-      return next;
-    });
+    const expanded = collapsedPageIds.has(pageId);
+    setPagesBySpace((current) =>
+      Object.fromEntries(
+        Object.entries(current).map(([spaceId, list]) => [
+          spaceId,
+          list.some((item) => item.id === pageId)
+            ? withSidebarExpanded(list, pageId, expanded)
+            : list,
+        ]),
+      ),
+    );
+    void setPageSidebarExpanded(pageId, expanded).catch(() => showToast('无法保存展开状态'));
   };
+  const refreshSpaceTree = useCallback((spaceId: string) => {
+    clearCachedRequest(`tree:${spaceId}`);
+    void listPages(spaceId)
+      .then(({ pages: fresh }) => setPagesBySpace((current) => ({ ...current, [spaceId]: fresh })))
+      .catch(() => undefined);
+  }, []);
 
   const importMarkdownFile = async (file: File | undefined) => {
     if (!file || !markdownSpaceId || busy) return;
@@ -1414,6 +1434,9 @@ function TenantHome({
           </button>
         </div>
         <nav className="notion-space-navigation">
+          {spaces.map((space) => (
+            <SpaceTreeLive key={space.id} spaceId={space.id} onChange={refreshSpaceTree} />
+          ))}
           <div className="notion-section-heading">
             <span>团队空间</span>
             {selectedOrganization ? (
@@ -2183,7 +2206,27 @@ function DocumentWorkspace({
   const [copied, setCopied] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [contextTab, setContextTab] = useState<'comments' | 'history' | 'attachments'>('comments');
-  const [collapsedPageIds, setCollapsedPageIds] = useState<ReadonlySet<string>>(new Set());
+  // The path to the open page stays open for you; everything else follows
+  // each page's shared open/closed state.
+  const [forcedOpenIds, setForcedOpenIds] = useState<ReadonlySet<string>>(new Set());
+  const collapsedPageIds = useMemo(
+    () => collapsedTreeIds(pages, forcedOpenIds),
+    [pages, forcedOpenIds],
+  );
+  const collapsedPageIdsRef = useRef(collapsedPageIds);
+  collapsedPageIdsRef.current = collapsedPageIds;
+  const setPageExpanded = useCallback((pageId: string, expanded: boolean) => {
+    setPages((current) => withSidebarExpanded(current, pageId, expanded));
+    if (!expanded) {
+      setForcedOpenIds((current) => {
+        if (!current.has(pageId)) return current;
+        const next = new Set(current);
+        next.delete(pageId);
+        return next;
+      });
+    }
+    void setPageSidebarExpanded(pageId, expanded).catch(() => showToast('无法保存展开状态'));
+  }, []);
   const [creatingUnder, setCreatingUnder] = useState<string | null | undefined>(undefined);
   const [treeError, setTreeError] = useState<string | null>(null);
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
@@ -2513,13 +2556,10 @@ function DocumentWorkspace({
     return () => window.removeEventListener('keydown', openSearch);
   }, []);
 
+  const pageCount = pages.length;
   useEffect(() => {
-    const ancestors = ancestorPageIds(requestedPageId, pages);
-    setCollapsedPageIds((current) => {
-      const next = new Set([...current].filter((id) => !ancestors.has(id)));
-      return next.size === current.size ? current : next;
-    });
-  }, [pages, requestedPageId]);
+    setForcedOpenIds(new Set(ancestorPageIds(requestedPageId, pagesRef.current)));
+  }, [pageCount, requestedPageId]);
 
   useEffect(() => {
     document.title = `${normalizedPageTitle(isSwitching ? headerPage.title : title)} · Rdocs`;
@@ -2894,14 +2934,21 @@ function DocumentWorkspace({
     }
   };
 
-  const togglePage = (pageId: string) => {
-    setCollapsedPageIds((current) => {
-      const next = new Set(current);
-      if (next.has(pageId)) next.delete(pageId);
-      else next.add(pageId);
-      return next;
-    });
-  };
+  const togglePage = (pageId: string) => setPageExpanded(pageId, collapsedPageIds.has(pageId));
+  const refreshSpaceTreeLive = useCallback((spaceId: string) => {
+    clearCachedRequest(`tree:${spaceId}`);
+    void listPages(spaceId)
+      .then(({ pages: fresh }) => {
+        if (pageRef.current.spaceId !== spaceId) return;
+        // The tree's copy wins (it carries others' open/closed changes).
+        setPages(
+          fresh.some((item) => item.id === pageRef.current.id)
+            ? fresh
+            : mergePageIntoList(fresh, pageRef.current),
+        );
+      })
+      .catch(() => undefined);
+  }, []);
 
   const submitMove = async (event: FormEvent) => {
     event.preventDefault();
@@ -2950,14 +2997,9 @@ function DocumentWorkspace({
       if (target.beforePageId === pageId) return;
       setPages((current) => movePageInList(current, pageId, target));
       if (pageId === page.id) setPage((current) => ({ ...current, parentId: target.parentId }));
-      if (target.parentId) {
-        const parentId = target.parentId;
-        setCollapsedPageIds((current) => {
-          if (!current.has(parentId)) return current;
-          const next = new Set(current);
-          next.delete(parentId);
-          return next;
-        });
+      // Dropping into a closed page opens it (for everyone, like any toggle).
+      if (target.parentId && collapsedPageIdsRef.current.has(target.parentId)) {
+        setPageExpanded(target.parentId, true);
       }
       void movePage(pageId, target)
         .catch((reason: unknown) => {
@@ -2968,7 +3010,7 @@ function DocumentWorkspace({
           void listPages(page.spaceId).then(({ pages: fresh }) => setPages(fresh));
         });
     },
-    [page.id, page.parentId, page.spaceId],
+    [page.id, page.parentId, page.spaceId, setPageExpanded],
   );
 
   const removeCurrentPage = async () => {
@@ -4020,6 +4062,9 @@ function DocumentWorkspace({
             />
           </Suspense>
         ) : null}
+        {onLogout && !renewTicket ? (
+          <SpaceTreeLive spaceId={page.spaceId} onChange={refreshSpaceTreeLive} />
+        ) : null}
         {pageActionError && !moveDialogOpen ? (
           <p className="page-action-error" role="alert">
             {pageActionError}
@@ -4028,6 +4073,26 @@ function DocumentWorkspace({
       </div>
     </PeekBodyContext.Provider>
   );
+}
+
+/**
+ * Keeps one space's sidebar tree live: when anyone changes it (create, move,
+ * rename, delete, open/close), refetch shortly after (bursts coalesce).
+ */
+function SpaceTreeLive({
+  spaceId,
+  onChange,
+}: {
+  spaceId: string;
+  onChange: (spaceId: string) => void;
+}) {
+  const timer = useRef(0);
+  useSpaceLive(spaceId, () => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => onChange(spaceId), 250);
+  });
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return null;
 }
 
 function PageTree({
@@ -4149,9 +4214,9 @@ function PageTreeItem({
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const hasChildren = node.children.length > 0;
-  // Pages without sub-pages start closed; opening one shows "内部无页面" as in Notion.
-  const [emptyOpen, setEmptyOpen] = useState(false);
-  const collapsed = hasChildren ? collapsedPageIds.has(node.id) : !emptyOpen;
+  // Open/closed comes from the page (shared); an open page without
+  // sub-pages shows "内部无页面" as in Notion.
+  const collapsed = collapsedPageIds.has(node.id);
   const active = node.id === activePageId;
   const favorited = favoritedPageIds?.has(node.id) ?? false;
   const drag = useContext(PageTreeDragContext);
@@ -4250,7 +4315,7 @@ function PageTreeItem({
           type="button"
           aria-label={collapsed ? `展开${node.title}` : `收起${node.title}`}
           aria-expanded={!collapsed}
-          onClick={() => (hasChildren ? onToggle(node.id) : setEmptyOpen((open) => !open))}
+          onClick={() => onToggle(node.id)}
         >
           {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
         </button>

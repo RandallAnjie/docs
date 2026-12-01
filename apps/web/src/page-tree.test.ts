@@ -6,6 +6,7 @@ import {
   ancestorPageIds,
   buildPageTree,
   descendantPageIds,
+  collapsedTreeIds,
   movePageInList,
   pageBreadcrumbItems,
   pageTreeDropTarget,
@@ -116,5 +117,21 @@ describe('page tree drag and drop', () => {
     expect(order(nested, null)).toEqual(['a', 'c']);
     const appended = movePageInList(pages, 'a1', { parentId: null, beforePageId: null });
     expect(order(appended, null)).toEqual(['a', 'b', 'c', 'a1']);
+  });
+});
+
+describe('shared sidebar open/closed state', () => {
+  it('defaults to open with sub-pages, follows the page, keeps your path open', () => {
+    const pages = [
+      { ...page('a', null) },
+      page('a1', 'a'),
+      { ...page('b', null), sidebarExpanded: false },
+      page('b1', 'b'),
+      { ...page('c', null), sidebarExpanded: true },
+      page('d', null),
+    ];
+    expect([...collapsedTreeIds(pages)].sort()).toEqual(['a1', 'b', 'b1', 'd']);
+    // The open page's ancestors stay open locally even if closed for everyone.
+    expect(collapsedTreeIds(pages, new Set(['b'])).has('b')).toBe(false);
   });
 });

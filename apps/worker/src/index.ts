@@ -1,7 +1,12 @@
 import {
   databaseIdFromMutationPath,
+  issueDatabaseLiveTicket,
   notifyDatabaseChanged,
+  notifySpaceChanged,
   openDatabaseLiveSocket,
+  openSpaceLiveSocket,
+  spaceLiveScope,
+  treeMutationTarget,
 } from './database-live';
 import * as Y from 'yjs';
 import { webAssets, webHtml } from './generated-web-assets';
@@ -157,6 +162,7 @@ async function mapWithConcurrency<T, R>(
 }
 
 interface PageRow {
+  sidebar_expanded?: number | null;
   id: string;
   organization_id: string;
   space_id: string;
@@ -316,6 +322,10 @@ function pageFromRow(row: PageRow): PageSummary {
     updatedAt: Number(row.updated_at),
     collaborationEnabled: Boolean(row.collaboration_enabled),
     aclVersion: Number(row.acl_version),
+    sidebarExpanded:
+      row.sidebar_expanded === null || row.sidebar_expanded === undefined
+        ? null
+        : Boolean(row.sidebar_expanded),
   };
 }
 
@@ -474,7 +484,7 @@ async function findPage(env: Env, pageId: string): Promise<PageSummary | null> {
   const row = await env.DB.prepare(
     `SELECT p.id, p.organization_id, p.space_id, p.parent_id, p.title,
             p.icon, p.cover_attachment_id, p.cover_position, p.font_style,
-            p.is_full_width, p.is_small_text, p.is_locked,
+            p.is_full_width, p.is_small_text, p.is_locked, p.sidebar_expanded,
             p.current_generation, p.editor_schema_version, p.updated_at,
             a.collaboration_enabled, a.acl_version
        FROM pages p
@@ -492,6 +502,32 @@ async function isDatabaseRowPage(env: Env, pageId: string): Promise<boolean> {
       .bind(pageId)
       .first<{ found: number }>(),
   );
+}
+
+/** Post a "tree changed" note to the space a structural page change touched. */
+async function notifyTreeChanged(
+  env: Env,
+  target: { spaceId: string } | { pageId: string } | { created: true },
+  response: Response,
+): Promise<void> {
+  try {
+    let spaceId: string | null = null;
+    if ('spaceId' in target) spaceId = target.spaceId;
+    else if ('pageId' in target) {
+      const row = await env.DB.prepare('SELECT space_id FROM pages WHERE id = ?')
+        .bind(target.pageId)
+        .first<{ space_id: string }>();
+      spaceId = row?.space_id ?? null;
+    } else {
+      const body = (await response.json().catch(() => null)) as {
+        page?: { spaceId?: string };
+      } | null;
+      spaceId = typeof body?.page?.spaceId === 'string' ? body.page.spaceId : null;
+    }
+    if (spaceId) await notifySpaceChanged(env, spaceId, null);
+  } catch {
+    // Live tree updates are best effort.
+  }
 }
 
 async function requirePageAction(
@@ -630,7 +666,7 @@ async function searchPages(
     return {
       sql: `SELECT p.id, p.organization_id, p.space_id, p.parent_id, p.title,
                    p.icon, p.cover_attachment_id, p.cover_position, p.font_style,
-                   p.is_full_width, p.is_small_text, p.is_locked,
+                   p.is_full_width, p.is_small_text, p.is_locked, p.sidebar_expanded,
                    p.current_generation, p.editor_schema_version, p.updated_at,
                    p.created_at, p.created_by,
                    a.collaboration_enabled, a.acl_version,
@@ -694,7 +730,7 @@ async function listPageBacklinks(
     await env.DB.prepare(
       `SELECT p.id, p.organization_id, p.space_id, p.parent_id, p.title,
               p.icon, p.cover_attachment_id, p.cover_position, p.font_style,
-              p.is_full_width, p.is_small_text, p.is_locked,
+              p.is_full_width, p.is_small_text, p.is_locked, p.sidebar_expanded,
               p.current_generation, p.editor_schema_version, p.updated_at,
               a.collaboration_enabled, a.acl_version, links.last_seen_at
          FROM page_links links
@@ -771,7 +807,7 @@ async function listPageUpdates(
     await env.DB.prepare(
       `SELECT p.id, p.organization_id, p.space_id, p.parent_id, p.title,
               p.icon, p.cover_attachment_id, p.cover_position, p.font_style,
-              p.is_full_width, p.is_small_text, p.is_locked,
+              p.is_full_width, p.is_small_text, p.is_locked, p.sidebar_expanded,
               p.current_generation, p.editor_schema_version, p.updated_at,
               access.collaboration_enabled, access.acl_version,
               event.id AS event_id, event.event_type,
@@ -835,7 +871,7 @@ async function listPageActivity(
     await env.DB.prepare(
       `SELECT p.id, p.organization_id, p.space_id, p.parent_id, p.title,
               p.icon, p.cover_attachment_id, p.cover_position, p.font_style,
-              p.is_full_width, p.is_small_text, p.is_locked,
+              p.is_full_width, p.is_small_text, p.is_locked, p.sidebar_expanded,
               p.current_generation, p.editor_schema_version, p.updated_at,
               a.collaboration_enabled, a.acl_version,
               activity.${activityColumn} AS activity_at
@@ -3217,7 +3253,7 @@ async function deletePage(
        )
        SELECT p.id, p.organization_id, p.space_id, p.parent_id, p.title,
               p.icon, p.cover_attachment_id, p.cover_position, p.font_style,
-              p.is_full_width, p.is_small_text, p.is_locked,
+              p.is_full_width, p.is_small_text, p.is_locked, p.sidebar_expanded,
               p.current_generation, p.editor_schema_version, p.updated_at,
               a.collaboration_enabled, a.acl_version
          FROM pages p JOIN page_access_state a ON a.page_id = p.id
@@ -3283,7 +3319,7 @@ async function listTrash(env: Env, spaceId: string, actorId: string): Promise<Re
     await env.DB.prepare(
       `SELECT p.id, p.organization_id, p.space_id, p.parent_id, p.title,
               p.icon, p.cover_attachment_id, p.cover_position, p.font_style,
-              p.is_full_width, p.is_small_text, p.is_locked,
+              p.is_full_width, p.is_small_text, p.is_locked, p.sidebar_expanded,
               p.current_generation, p.editor_schema_version, p.updated_at, p.deleted_at,
               a.collaboration_enabled, a.acl_version
          FROM pages p
@@ -3309,7 +3345,7 @@ async function restorePage(env: Env, pageId: string, actorId: string): Promise<R
   const row = await env.DB.prepare(
     `SELECT p.id, p.organization_id, p.space_id, p.parent_id, p.title,
             p.icon, p.cover_attachment_id, p.cover_position, p.font_style,
-            p.is_full_width, p.is_small_text, p.is_locked,
+            p.is_full_width, p.is_small_text, p.is_locked, p.sidebar_expanded,
             p.current_generation, p.editor_schema_version, p.updated_at, p.deleted_at,
             a.collaboration_enabled, a.acl_version
        FROM pages p JOIN page_access_state a ON a.page_id = p.id
@@ -3396,7 +3432,7 @@ async function bumpPageSubtreeAcl(
        )
        SELECT p.id, p.organization_id, p.space_id, p.parent_id, p.title,
               p.icon, p.cover_attachment_id, p.cover_position, p.font_style,
-              p.is_full_width, p.is_small_text, p.is_locked,
+              p.is_full_width, p.is_small_text, p.is_locked, p.sidebar_expanded,
               p.current_generation, p.editor_schema_version, p.updated_at,
               a.collaboration_enabled, a.acl_version
          FROM pages p JOIN page_access_state a ON a.page_id = p.id
@@ -4504,6 +4540,18 @@ async function handleApi(request: Request, env: Env, context: ExecutionContext):
   const actorId = auth.user.id;
   const actor = auth.user;
 
+  // Live sidebar tree for a space (anyone who can see the space).
+  const spaceLiveTicketMatch = url.pathname.match(/^\/api\/spaces\/([^/]+)\/live-ticket$/);
+  if (spaceLiveTicketMatch?.[1] && request.method === 'POST') {
+    const spaceId = decodeURIComponent(spaceLiveTicketMatch[1]);
+    if (!isPageId(spaceId)) return error('空间 ID 无效', 400);
+    if (!(await requireSpaceAction(env, spaceId, actorId, 'view'))) {
+      return error('空间不存在或无权查看', 404);
+    }
+    const issued = await issueDatabaseLiveTicket(env, spaceLiveScope(spaceId), actor);
+    return issued ? json(issued) : error('实时同步不可用', 503);
+  }
+
   const tenancyResponse = await handleTenancyApi(request, env, actor, context);
   if (tenancyResponse) return tenancyResponse;
   const extrasResponse = await handleWorkspaceExtrasApi(request, env, actor);
@@ -4689,6 +4737,25 @@ async function handleApi(request: Request, env: Env, context: ExecutionContext):
     return (await requireDeletedPageAction(env, pageId, actorId, 'restore'))
       ? restorePage(env, pageId, actorId)
       : error('页面不存在或无权恢复', 404);
+  }
+
+  // Open/closed in the sidebar is the page's own state, shared by everyone
+  // who can see it (not a content edit: no timestamps, no audit).
+  const sidebarMatch = url.pathname.match(/^\/api\/pages\/([^/]+)\/sidebar-expanded$/);
+  if (sidebarMatch?.[1] && request.method === 'PUT') {
+    const pageId = decodeURIComponent(sidebarMatch[1]);
+    if (!isPageId(pageId)) return error('页面 ID 无效', 400);
+    const authorized = await requirePageAction(env, pageId, actorId, 'view');
+    if (!authorized) return error('页面不存在或无权查看', 404);
+    const input = (await request.json().catch(() => null)) as { expanded?: unknown } | null;
+    const expanded = input?.expanded;
+    if (expanded !== true && expanded !== false && expanded !== null) {
+      return error('expanded 必须是布尔值或 null', 400);
+    }
+    await env.DB.prepare('UPDATE pages SET sidebar_expanded = ? WHERE id = ?')
+      .bind(expanded === null ? null : expanded ? 1 : 0, pageId)
+      .run();
+    return json({ ok: true, expanded });
   }
 
   const movePageMatch = url.pathname.match(/^\/api\/pages\/([^/]+)\/move$/);
@@ -5076,10 +5143,19 @@ export default {
       let response: Response;
       if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/scim/')) {
         response = await handleApi(request, env, context);
+        // Sidebar trees follow structural page changes live.
+        const treeTarget = response.ok ? treeMutationTarget(url.pathname, request.method) : null;
+        if (treeTarget) context.waitUntil(notifyTreeChanged(env, treeTarget, response.clone()));
       } else {
         const collabMatch = url.pathname.match(/^\/collab\/([^/]+)$/);
         const databaseLiveMatch = url.pathname.match(/^\/database-live\/([^/]+)$/);
-        if (databaseLiveMatch?.[1]) {
+        const spaceLiveMatch = url.pathname.match(/^\/space-live\/([^/]+)$/);
+        if (spaceLiveMatch?.[1]) {
+          const spaceId = decodeURIComponent(spaceLiveMatch[1]);
+          response = isPageId(spaceId)
+            ? await openSpaceLiveSocket(request, env, spaceId)
+            : error('空间 ID 无效', 400);
+        } else if (databaseLiveMatch?.[1]) {
           const databaseId = decodeURIComponent(databaseLiveMatch[1]);
           response = isPageId(databaseId)
             ? await openDatabaseLiveSocket(request, env, databaseId)

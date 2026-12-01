@@ -131,3 +131,30 @@ export function movePageInList(
   rest.splice(index, 0, moved);
   return rest;
 }
+
+/**
+ * Pages shown closed in the sidebar. Open/closed is each page's own state,
+ * shared by everyone (`sidebarExpanded`); without one a page is open when it
+ * has sub-pages. `forcedOpen` (the path to the page you're on) stays open
+ * for you without changing the shared state.
+ */
+export function collapsedTreeIds(
+  pages: readonly PageSummary[],
+  forcedOpen: ReadonlySet<string> = new Set(),
+): Set<string> {
+  const parents = new Set(pages.map((page) => page.parentId).filter(Boolean) as string[]);
+  const collapsed = new Set<string>();
+  for (const page of pages) {
+    const expanded = forcedOpen.has(page.id) || (page.sidebarExpanded ?? parents.has(page.id));
+    if (!expanded) collapsed.add(page.id);
+  }
+  return collapsed;
+}
+
+export function withSidebarExpanded(
+  pages: readonly PageSummary[],
+  pageId: string,
+  expanded: boolean,
+): PageSummary[] {
+  return pages.map((page) => (page.id === pageId ? { ...page, sidebarExpanded: expanded } : page));
+}

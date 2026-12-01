@@ -98,3 +98,99 @@ export async function openDatabaseLiveSocket(
     new Request('https://database-live.internal/internal/database-watch', { headers }),
   );
 }
+
+// ── Spaces: the sidebar tree, live ────────────────────────────────────────
+// Same light rooms as databases, one per space: page creates, moves,
+// renames, deletes and sidebar open/closed changes post "changed" there,
+// and everyone with the space's sidebar open refetches the tree.
+
+function spaceLiveRoom(env: Env, spaceId: string): DurableObjectStub {
+  const rooms = durableRooms(env);
+  return rooms.get(rooms.idFromName(`space-live:${spaceId}`));
+}
+
+/** Live tickets reuse the database ticket format with a `space:` scope. */
+export function spaceLiveScope(spaceId: string): string {
+  return `space:${spaceId}`;
+}
+
+/** Tell everyone with this space's tree open that it changed. Never throws. */
+export async function notifySpaceChanged(
+  env: Env,
+  spaceId: string,
+  actorId: string | null,
+): Promise<void> {
+  try {
+    await spaceLiveRoom(env, spaceId).fetch(
+      'https://database-live.internal/internal/database-changed',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'changed',
+          databaseId: spaceLiveScope(spaceId),
+          actorId,
+          at: Date.now(),
+        }),
+      },
+    );
+  } catch (reason) {
+    console.error(
+      JSON.stringify({
+        level: 'warn',
+        event: 'space_live_notify_failed',
+        message: reason instanceof Error ? reason.message : String(reason),
+      }),
+    );
+  }
+}
+
+export async function openSpaceLiveSocket(
+  request: Request,
+  env: Env,
+  spaceId: string,
+): Promise<Response> {
+  if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
+    return new Response('WebSocket upgrade required', { status: 426 });
+  }
+  if (!isCollaborationOriginAllowed(request.url, request.headers.get('origin'), env.APP_ORIGIN)) {
+    return new Response('Origin not allowed', { status: 403 });
+  }
+  const ticketValue = new URL(request.url).searchParams.get('ticket');
+  if (!ticketValue || !env.COLLAB_TICKET_SECRET) {
+    return new Response('Missing ticket', { status: 401 });
+  }
+  const ticket = await verifyDatabaseLiveTicket(ticketValue, env.COLLAB_TICKET_SECRET);
+  if (!ticket || ticket.databaseId !== spaceLiveScope(spaceId)) {
+    return new Response('Invalid ticket', { status: 401 });
+  }
+  const headers = new Headers();
+  headers.set('upgrade', 'websocket');
+  headers.set('x-rdocs-actor-id', ticket.actorId);
+  headers.set('x-rdocs-display-name', ticket.displayName);
+  return spaceLiveRoom(env, spaceId).fetch(
+    new Request('https://database-live.internal/internal/database-watch', { headers }),
+  );
+}
+
+/**
+ * The space whose sidebar tree a successful API mutation may have changed,
+ * or a page id to look it up from. Content edits, comments and the like
+ * don't touch the tree and are left out.
+ */
+export function treeMutationTarget(
+  pathname: string,
+  method: string,
+): { spaceId: string } | { pageId: string } | { created: true } | null {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return null;
+  if (pathname === '/api/pages' && method === 'POST') return { created: true };
+  const page = pathname.match(
+    /^\/api\/pages\/([^/]+)(?:\/(move|copy|restore|duplicate|sidebar-expanded|database))?$/,
+  );
+  if (page?.[1]) {
+    if (!page[2] && !['PATCH', 'DELETE'].includes(method)) return null;
+    return { pageId: decodeURIComponent(page[1]) };
+  }
+  const space = pathname.match(/^\/api\/spaces\/([^/]+)\/([^/]+)/);
+  if (space?.[1] && space[2] !== 'live-ticket') return { spaceId: decodeURIComponent(space[1]) };
+  return null;
+}

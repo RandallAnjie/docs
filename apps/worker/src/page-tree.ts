@@ -11,6 +11,7 @@ import type { Env } from './env';
 const MAX_PAGE_TREE_SIZE = 500;
 
 interface PageTreeRow {
+  sidebar_expanded?: number | null;
   id: string;
   organization_id: string;
   space_id: string;
@@ -61,6 +62,10 @@ function pageFromRow(row: PageTreeRow): PageSummary {
     updatedAt: Number(row.updated_at),
     collaborationEnabled: Boolean(row.collaboration_enabled),
     aclVersion: Number(row.acl_version),
+    sidebarExpanded:
+      row.sidebar_expanded === null || row.sidebar_expanded === undefined
+        ? null
+        : Boolean(row.sidebar_expanded),
   };
 }
 
@@ -103,7 +108,7 @@ export async function listPages(env: Env, spaceId: string, userId: string): Prom
        )
        SELECT p.id, p.organization_id, p.space_id, p.parent_id, p.title,
               p.icon, p.cover_attachment_id, p.font_style,
-              p.is_full_width, p.is_small_text, p.is_locked,
+              p.is_full_width, p.is_small_text, p.is_locked, p.sidebar_expanded,
               p.current_generation, p.editor_schema_version, p.updated_at,
               a.collaboration_enabled, a.acl_version, a.access_mode
          FROM pages p
