@@ -2015,7 +2015,9 @@ function TableDatabaseView({
       return;
     }
     if (event.key === 'Escape') {
+      // Leaving a cell leaves the table, as in Notion (no column stays picked).
       setFocus(null);
+      setSelectedColumnId(null);
       return;
     }
     if (
@@ -2049,7 +2051,7 @@ function TableDatabaseView({
       }}
     >
       <table
-        className={`database-table database-table-grid${frozenIndex >= 0 ? ' has-frozen' : ''}`}
+        className={`database-table database-table-grid${frozenIndex >= 0 ? ' has-frozen' : ''}${focus ? ' has-cell-focus' : ''}`}
         style={{ width: tableWidth }}
       >
         <thead>
@@ -2327,12 +2329,10 @@ function TableDatabaseView({
                               return;
                             }
                             setFocus({ rowId: row.id, propertyId: property.id });
-                            setSelectedColumnId(property.id);
                             setEditing(false);
                           }}
                           onDoubleClick={() => {
                             setFocus({ rowId: row.id, propertyId: property.id });
-                            setSelectedColumnId(property.id);
                             if (
                               canEdit &&
                               property.type !== 'checkbox' &&
