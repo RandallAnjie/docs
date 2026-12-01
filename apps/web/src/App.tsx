@@ -168,6 +168,7 @@ import { ChunkingWebSocket } from './chunking-websocket';
 import { BlockGapParagraphs } from './editor-block-gaps';
 import { EditorTableControls } from './EditorTableControls';
 import { HttpCollaborationTransport } from './http-collaboration';
+import { PeekBodyContext } from './peek-context';
 import {
   LOCAL_DOC_HYDRATE_MS,
   prefetchPageOpen,
@@ -3000,6 +3001,31 @@ function DocumentWorkspace({
     if (transaction) editor.view.dispatch(transaction);
   }, []);
 
+  // Database rows opened as a side peek edit their page right there.
+  const peekBody = useMemo(
+    () =>
+      onLogout && !renewTicket && !publicShareToken && !publicSite
+        ? (pageId: string, editable: boolean) => (
+            <PeekPageBody
+              key={pageId}
+              pageId={pageId}
+              identity={identity}
+              organizationId={page.organizationId}
+              spaceId={page.spaceId}
+              editable={editable}
+            />
+          )
+        : null,
+    [
+      identity,
+      onLogout,
+      page.organizationId,
+      page.spaceId,
+      publicShareToken,
+      publicSite,
+      renewTicket,
+    ],
+  );
   const uploadFilesToPage = useCallback(
     async (files: File[], target?: Editor | null) => {
       const editor = target ?? editorRef.current;
@@ -3034,887 +3060,893 @@ function DocumentWorkspace({
   );
 
   return (
-    <div
-      className={appShellClassName({
-        publicShare: Boolean(renewTicket),
-        publicSiteTheme: publicSite?.theme,
-        sidebarCollapsed: sidebarHidden,
-        sidebarPeek: sidebarPeeking,
-        contextPanelOpen,
-        focusMode,
-        mobileNavOpen,
-      })}
-    >
-      {sidebarHidden ? (
-        <div
-          className="sidebar-edge-hotspot"
+    <PeekBodyContext.Provider value={peekBody}>
+      <div
+        className={appShellClassName({
+          publicShare: Boolean(renewTicket),
+          publicSiteTheme: publicSite?.theme,
+          sidebarCollapsed: sidebarHidden,
+          sidebarPeek: sidebarPeeking,
+          contextPanelOpen,
+          focusMode,
+          mobileNavOpen,
+        })}
+      >
+        {sidebarHidden ? (
+          <div
+            className="sidebar-edge-hotspot"
+            onMouseEnter={peekSidebar}
+            onMouseLeave={unpeekSidebar}
+            aria-hidden="true"
+          />
+        ) : null}
+        <aside
+          className="sidebar"
+          inert={sidebarHidden && !sidebarPeeking ? true : undefined}
           onMouseEnter={peekSidebar}
           onMouseLeave={unpeekSidebar}
-          aria-hidden="true"
-        />
-      ) : null}
-      <aside
-        className="sidebar"
-        inert={sidebarHidden && !sidebarPeeking ? true : undefined}
-        onMouseEnter={peekSidebar}
-        onMouseLeave={unpeekSidebar}
-      >
-        <div className="sidebar-top">
-          {renewTicket ? (
-            <a className="workspace-switcher public-workspace-switcher" href="/">
-              <span className="workspace-avatar">R</span>
-              <span className="workspace-switcher-copy">
-                <strong>Rdocs</strong>
-                <small>只读分享</small>
-              </span>
-            </a>
-          ) : (
-            <WorkspaceSwitcher
-              organizations={organizations}
-              activeOrganizationId={page.organizationId}
-              identity={identity}
-              onSelect={(organizationId) => {
-                if (organizationId !== page.organizationId) navigateHome();
-              }}
-              onCreated={() => navigateHome()}
-              onJoined={() => navigateHome()}
-              onOpenSettings={() => window.location.assign('/?settings=1')}
-              onLogout={onLogout}
-            />
-          )}
-          <button
-            className="icon-button subtle sidebar-toggle"
-            type="button"
-            aria-label={sidebarHidden ? '固定侧栏' : '收起侧栏'}
-            title={sidebarHidden ? '固定侧栏' : '收起侧栏 ['}
-            onClick={toggleSidebarPinned}
-          >
-            {sidebarHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-          </button>
-        </div>
-        {!renewTicket ? (
-          <div className="sidebar-actions">
-            <button type="button" onClick={() => setDiscoveryTab('search')}>
-              <Search size={16} />
-              搜索 <kbd>{searchShortcutLabel()}</kbd>
-            </button>
-            <a href="/">
-              <FileText size={16} />
-              主页
-            </a>
-            <button type="button" onClick={() => setDiscoveryTab('library')}>
-              <LibraryBig size={16} />
-              资料库
-            </button>
-            <button type="button" onClick={() => setDiscoveryTab('recent')}>
-              <Clock3 size={16} />
-              最近访问
-            </button>
-            <button type="button" onClick={() => setDiscoveryTab('updates')}>
-              <Activity size={16} />
-              所有更新
-            </button>
-            <button type="button" onClick={() => setDiscoveryTab('favorites')}>
-              <Star size={16} />
-              收藏
-            </button>
-          </div>
-        ) : null}
-        <nav className="sidebar-nav" ref={sidebarNavigation}>
-          {favoriteTree.length ? (
-            <>
-              <div className="sidebar-section-heading">
-                <p>收藏</p>
-              </div>
-              <PageTree
-                nodes={favoriteTree}
-                activePageId={requestedPageId}
-                collapsedPageIds={favoriteCollapsedIds}
-                creatingUnder={creatingUnder}
-                onToggle={(pageId) =>
-                  setOpenFavoriteIds((current) => {
-                    const next = new Set(current);
-                    if (next.has(pageId)) next.delete(pageId);
-                    else next.add(pageId);
-                    return next;
-                  })
-                }
-                onCreateChild={(parentId) => void createAndOpenPage(parentId)}
-                onPrefetch={(pageId) => prefetchPageOpen(pageId, identity)}
-                canCreate={canEditStructure}
-                favoritedPageIds={favoritedPageIds}
-                onFavorite={toggleFavorite}
-              />
-            </>
-          ) : null}
-          <div className="sidebar-section-heading">
-            <p>{activeSpace?.name ?? (renewTicket ? '页面' : '团队空间')}</p>
-            {canEditStructure ? (
-              <button
-                type="button"
-                aria-label={`在${activeSpace?.name ?? '当前空间'}中新建页面`}
-                title="新建页面"
-                onClick={() => void createAndOpenPage(null)}
-                disabled={creatingUnder !== undefined}
-              >
-                <Plus size={14} />
-              </button>
+        >
+          <div className="sidebar-top">
+            {renewTicket ? (
+              <a className="workspace-switcher public-workspace-switcher" href="/">
+                <span className="workspace-avatar">R</span>
+                <span className="workspace-switcher-copy">
+                  <strong>Rdocs</strong>
+                  <small>只读分享</small>
+                </span>
+              </a>
             ) : (
-              <span>{pages.length}</span>
+              <WorkspaceSwitcher
+                organizations={organizations}
+                activeOrganizationId={page.organizationId}
+                identity={identity}
+                onSelect={(organizationId) => {
+                  if (organizationId !== page.organizationId) navigateHome();
+                }}
+                onCreated={() => navigateHome()}
+                onJoined={() => navigateHome()}
+                onOpenSettings={() => window.location.assign('/?settings=1')}
+                onLogout={onLogout}
+              />
             )}
-          </div>
-          <PageTree
-            nodes={pageTree}
-            activePageId={requestedPageId}
-            collapsedPageIds={collapsedPageIds}
-            creatingUnder={creatingUnder}
-            onToggle={togglePage}
-            onCreateChild={(parentId) => void createAndOpenPage(parentId)}
-            onPrefetch={(pageId) => prefetchPageOpen(pageId, identity)}
-            canCreate={canEditStructure}
-            onMove={canEditStructure ? dropPageInTree : undefined}
-            favoritedPageIds={favoritedPageIds}
-            onFavorite={toggleFavorite}
-            onDelete={(pageId) => {
-              if (pageId === page.id) {
-                void removeCurrentPage();
-                return;
-              }
-              void confirmDialog({
-                title: '移入回收站',
-                message: '确定将这个页面及其子页面移入回收站吗？',
-                confirmLabel: '移入回收站',
-                danger: true,
-              }).then((confirmed) => {
-                if (!confirmed) return;
-                void deletePage(pageId)
-                  .then(() => {
-                    setPages((current) =>
-                      current.filter(
-                        (candidate) =>
-                          candidate.id !== pageId &&
-                          !descendantPageIds(pageId, current).has(candidate.id),
-                      ),
-                    );
-                  })
-                  .catch((reason: unknown) =>
-                    setTreeError(reason instanceof Error ? reason.message : '无法删除页面'),
-                  );
-              });
-            }}
-          />
-          {pageTree.length === 0 &&
-            (canEditStructure ? (
-              <button
-                className="page-tree-empty page-tree-empty-action"
-                type="button"
-                onClick={() => void createAndOpenPage(null)}
-              >
-                还没有页面，点此创建
-              </button>
-            ) : (
-              <div className="page-tree-empty">还没有页面</div>
-            ))}
-          {treeError && <div className="page-tree-error">{treeError}</div>}
-        </nav>
-        {!renewTicket && activeSpace ? (
-          <div className="sidebar-bottom">
-            {canEditStructure ? (
-              <button type="button" onClick={() => setTemplateDialogOpen(true)}>
-                <Sparkles size={16} /> 模板
-              </button>
-            ) : null}
-            <button type="button" onClick={() => setTrashDialogOpen(true)}>
-              <Trash2 size={16} /> 回收站
-            </button>
-          </div>
-        ) : null}
-      </aside>
-      {mobileNavOpen ? (
-        <div
-          className="mobile-nav-backdrop"
-          role="presentation"
-          onClick={() => setMobileNavOpen(false)}
-        />
-      ) : null}
-
-      <main className="document-area" aria-busy={isSwitching}>
-        <input
-          ref={transcribeInput}
-          type="file"
-          accept="audio/*,video/*,.mp3,.wav,.m4a,.webm,.mp4"
-          hidden
-          onChange={(event) => void transcribeMeeting(event.target.files?.[0])}
-        />
-        {publicSite ? (
-          <PublicSiteHeader
-            site={publicSite}
-            currentPageId={headerPage.id}
-            onSearch={() => setSiteSearchOpen(true)}
-          />
-        ) : null}
-        <header className="document-header">
-          <div className="header-leading">
-            {sidebarHidden ? (
-              <button
-                className="icon-button subtle sidebar-toggle"
-                type="button"
-                aria-label="展开侧栏"
-                title="展开侧栏 ["
-                onClick={toggleSidebarPinned}
-              >
-                <PanelLeftOpen size={16} />
-              </button>
-            ) : null}
             <button
-              className="icon-button subtle mobile-nav-toggle"
+              className="icon-button subtle sidebar-toggle"
               type="button"
-              aria-label="打开导航"
-              aria-expanded={mobileNavOpen}
-              onClick={() => setMobileNavOpen(true)}
+              aria-label={sidebarHidden ? '固定侧栏' : '收起侧栏'}
+              title={sidebarHidden ? '固定侧栏' : '收起侧栏 ['}
+              onClick={toggleSidebarPinned}
             >
-              <Menu size={18} />
+              {sidebarHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
             </button>
-            <div className="breadcrumbs">
-              <a href="/">{activeOrganization?.name ?? 'Rdocs'}</a>
-              {breadcrumbItems.map((item, index) => (
-                <Fragment key={item.id}>
-                  <span>/</span>
-                  {index === breadcrumbItems.length - 1 ? (
-                    <span>{item.title || '无标题'}</span>
-                  ) : (
-                    <a href={`/p/${encodeURIComponent(item.id)}`}>{item.title || '无标题'}</a>
-                  )}
-                </Fragment>
-              ))}
-              {headerPage.isLocked ? <LockKeyhole size={13} aria-label="页面已锁定" /> : null}
-            </div>
           </div>
-          <div className="header-actions">
-            <ConnectionPill state={connection} offlineReady={offlineReady} />
-            <CollaboratorStack collaborators={collaborators} />
-            {onLogout && !renewTicket ? (
-              <button
-                className={`icon-button subtle header-optional ${favorited ? 'active' : ''}`}
-                type="button"
-                aria-pressed={favorited}
-                aria-label={favorited ? '取消收藏' : '收藏页面'}
-                title={favorited ? '取消收藏' : '收藏'}
-                onClick={() => toggleFavorite(page.id, !favorited)}
-              >
-                <Star size={16} fill={favorited ? 'currentColor' : 'none'} />
+          {!renewTicket ? (
+            <div className="sidebar-actions">
+              <button type="button" onClick={() => setDiscoveryTab('search')}>
+                <Search size={16} />
+                搜索 <kbd>{searchShortcutLabel()}</kbd>
               </button>
-            ) : null}
-            {onLogout && !renewTicket ? (
-              <PageNotificationControl key={page.id} pageId={page.id} />
-            ) : null}
-            {onLogout && !renewTicket ? (
-              <PageReminderControl
-                key={`reminders:${page.id}`}
-                pageId={page.id}
-                actorId={identity.id}
-                canCreate={canEdit}
-              />
-            ) : null}
-            {!renewTicket ? (
-              <button
-                className={`icon-button subtle header-comment-button ${contextPanelOpen ? 'active' : ''}`}
-                type="button"
-                aria-label={contextPanelOpen ? '关闭页面面板' : '打开评论与页面面板'}
-                aria-pressed={contextPanelOpen}
-                onClick={() => setContextPanelOpen((open) => !open)}
-              >
-                <MessageSquare size={17} />
+              <a href="/">
+                <FileText size={16} />
+                主页
+              </a>
+              <button type="button" onClick={() => setDiscoveryTab('library')}>
+                <LibraryBig size={16} />
+                资料库
               </button>
+              <button type="button" onClick={() => setDiscoveryTab('recent')}>
+                <Clock3 size={16} />
+                最近访问
+              </button>
+              <button type="button" onClick={() => setDiscoveryTab('updates')}>
+                <Activity size={16} />
+                所有更新
+              </button>
+              <button type="button" onClick={() => setDiscoveryTab('favorites')}>
+                <Star size={16} />
+                收藏
+              </button>
+            </div>
+          ) : null}
+          <nav className="sidebar-nav" ref={sidebarNavigation}>
+            {favoriteTree.length ? (
+              <>
+                <div className="sidebar-section-heading">
+                  <p>收藏</p>
+                </div>
+                <PageTree
+                  nodes={favoriteTree}
+                  activePageId={requestedPageId}
+                  collapsedPageIds={favoriteCollapsedIds}
+                  creatingUnder={creatingUnder}
+                  onToggle={(pageId) =>
+                    setOpenFavoriteIds((current) => {
+                      const next = new Set(current);
+                      if (next.has(pageId)) next.delete(pageId);
+                      else next.add(pageId);
+                      return next;
+                    })
+                  }
+                  onCreateChild={(parentId) => void createAndOpenPage(parentId)}
+                  onPrefetch={(pageId) => prefetchPageOpen(pageId, identity)}
+                  canCreate={canEditStructure}
+                  favoritedPageIds={favoritedPageIds}
+                  onFavorite={toggleFavorite}
+                />
+              </>
             ) : null}
-            <button
-              className={`icon-button subtle header-optional${focusMode ? ' focus-mode-toggle-on' : ''}`}
-              type="button"
-              aria-pressed={focusMode}
-              aria-label={focusMode ? '退出专注写作' : '专注写作'}
-              title={focusMode ? '退出专注写作' : '专注写作'}
-              onClick={() => {
-                setFocusMode((current) => {
-                  const next = !current;
-                  if (next) setContextPanelOpen(false);
-                  return next;
+            <div className="sidebar-section-heading">
+              <p>{activeSpace?.name ?? (renewTicket ? '页面' : '团队空间')}</p>
+              {canEditStructure ? (
+                <button
+                  type="button"
+                  aria-label={`在${activeSpace?.name ?? '当前空间'}中新建页面`}
+                  title="新建页面"
+                  onClick={() => void createAndOpenPage(null)}
+                  disabled={creatingUnder !== undefined}
+                >
+                  <Plus size={14} />
+                </button>
+              ) : (
+                <span>{pages.length}</span>
+              )}
+            </div>
+            <PageTree
+              nodes={pageTree}
+              activePageId={requestedPageId}
+              collapsedPageIds={collapsedPageIds}
+              creatingUnder={creatingUnder}
+              onToggle={togglePage}
+              onCreateChild={(parentId) => void createAndOpenPage(parentId)}
+              onPrefetch={(pageId) => prefetchPageOpen(pageId, identity)}
+              canCreate={canEditStructure}
+              onMove={canEditStructure ? dropPageInTree : undefined}
+              favoritedPageIds={favoritedPageIds}
+              onFavorite={toggleFavorite}
+              onDelete={(pageId) => {
+                if (pageId === page.id) {
+                  void removeCurrentPage();
+                  return;
+                }
+                void confirmDialog({
+                  title: '移入回收站',
+                  message: '确定将这个页面及其子页面移入回收站吗？',
+                  confirmLabel: '移入回收站',
+                  danger: true,
+                }).then((confirmed) => {
+                  if (!confirmed) return;
+                  void deletePage(pageId)
+                    .then(() => {
+                      setPages((current) =>
+                        current.filter(
+                          (candidate) =>
+                            candidate.id !== pageId &&
+                            !descendantPageIds(pageId, current).has(candidate.id),
+                        ),
+                      );
+                    })
+                    .catch((reason: unknown) =>
+                      setTreeError(reason instanceof Error ? reason.message : '无法删除页面'),
+                    );
                 });
               }}
-            >
-              <Maximize2 size={16} />
-            </button>
-            <button
-              className="header-button share-button"
-              type="button"
-              onClick={() => setShareOpen(true)}
-            >
-              <Share2 size={16} />
-              分享
-            </button>
-            {canEditStructure ? (
-              <button
-                ref={pageMenuButtonRef}
-                className="icon-button subtle"
-                aria-label="更多"
-                aria-expanded={pageMenuOpen}
-                onClick={() => setPageMenuOpen((open) => !open)}
-              >
-                <MoreHorizontal size={18} />
+            />
+            {pageTree.length === 0 &&
+              (canEditStructure ? (
+                <button
+                  className="page-tree-empty page-tree-empty-action"
+                  type="button"
+                  onClick={() => void createAndOpenPage(null)}
+                >
+                  还没有页面，点此创建
+                </button>
+              ) : (
+                <div className="page-tree-empty">还没有页面</div>
+              ))}
+            {treeError && <div className="page-tree-error">{treeError}</div>}
+          </nav>
+          {!renewTicket && activeSpace ? (
+            <div className="sidebar-bottom">
+              {canEditStructure ? (
+                <button type="button" onClick={() => setTemplateDialogOpen(true)}>
+                  <Sparkles size={16} /> 模板
+                </button>
+              ) : null}
+              <button type="button" onClick={() => setTrashDialogOpen(true)}>
+                <Trash2 size={16} /> 回收站
               </button>
-            ) : null}
-            {pageMenuOpen ? (
-              <div className="page-action-menu" ref={pageMenuRef}>
+            </div>
+          ) : null}
+        </aside>
+        {mobileNavOpen ? (
+          <div
+            className="mobile-nav-backdrop"
+            role="presentation"
+            onClick={() => setMobileNavOpen(false)}
+          />
+        ) : null}
+
+        <main className="document-area" aria-busy={isSwitching}>
+          <input
+            ref={transcribeInput}
+            type="file"
+            accept="audio/*,video/*,.mp3,.wav,.m4a,.webm,.mp4"
+            hidden
+            onChange={(event) => void transcribeMeeting(event.target.files?.[0])}
+          />
+          {publicSite ? (
+            <PublicSiteHeader
+              site={publicSite}
+              currentPageId={headerPage.id}
+              onSearch={() => setSiteSearchOpen(true)}
+            />
+          ) : null}
+          <header className="document-header">
+            <div className="header-leading">
+              {sidebarHidden ? (
                 <button
+                  className="icon-button subtle sidebar-toggle"
                   type="button"
-                  onClick={() => {
-                    setPageMenuOpen(false);
-                    aiRequest
-                      ? setAiRequest(null)
-                      : openAi({ from: null, to: null, selectionText: '' });
-                  }}
+                  aria-label="展开侧栏"
+                  title="展开侧栏 ["
+                  onClick={toggleSidebarPinned}
                 >
-                  <Sparkles size={15} /> {aiRequest ? '关闭 AI' : '询问 AI'}
+                  <PanelLeftOpen size={16} />
                 </button>
+              ) : null}
+              <button
+                className="icon-button subtle mobile-nav-toggle"
+                type="button"
+                aria-label="打开导航"
+                aria-expanded={mobileNavOpen}
+                onClick={() => setMobileNavOpen(true)}
+              >
+                <Menu size={18} />
+              </button>
+              <div className="breadcrumbs">
+                <a href="/">{activeOrganization?.name ?? 'Rdocs'}</a>
+                {breadcrumbItems.map((item, index) => (
+                  <Fragment key={item.id}>
+                    <span>/</span>
+                    {index === breadcrumbItems.length - 1 ? (
+                      <span>{item.title || '无标题'}</span>
+                    ) : (
+                      <a href={`/p/${encodeURIComponent(item.id)}`}>{item.title || '无标题'}</a>
+                    )}
+                  </Fragment>
+                ))}
+                {headerPage.isLocked ? <LockKeyhole size={13} aria-label="页面已锁定" /> : null}
+              </div>
+            </div>
+            <div className="header-actions">
+              <ConnectionPill state={connection} offlineReady={offlineReady} />
+              <CollaboratorStack collaborators={collaborators} />
+              {onLogout && !renewTicket ? (
                 <button
+                  className={`icon-button subtle header-optional ${favorited ? 'active' : ''}`}
                   type="button"
-                  onClick={() => {
-                    setAppearanceDialogOpen(true);
-                    setPageMenuOpen(false);
-                  }}
+                  aria-pressed={favorited}
+                  aria-label={favorited ? '取消收藏' : '收藏页面'}
+                  title={favorited ? '取消收藏' : '收藏'}
+                  onClick={() => toggleFavorite(page.id, !favorited)}
                 >
-                  <Sparkles size={15} /> 自定义页面
+                  <Star size={16} fill={favorited ? 'currentColor' : 'none'} />
                 </button>
+              ) : null}
+              {onLogout && !renewTicket ? (
+                <PageNotificationControl key={page.id} pageId={page.id} />
+              ) : null}
+              {onLogout && !renewTicket ? (
+                <PageReminderControl
+                  key={`reminders:${page.id}`}
+                  pageId={page.id}
+                  actorId={identity.id}
+                  canCreate={canEdit}
+                />
+              ) : null}
+              {!renewTicket ? (
                 <button
+                  className={`icon-button subtle header-comment-button ${contextPanelOpen ? 'active' : ''}`}
                   type="button"
-                  onClick={() => {
-                    setPageMenuOpen(false);
-                    void setOfflinePin(page.id, true);
-                  }}
+                  aria-label={contextPanelOpen ? '关闭页面面板' : '打开评论与页面面板'}
+                  aria-pressed={contextPanelOpen}
+                  onClick={() => setContextPanelOpen((open) => !open)}
                 >
-                  <Download size={15} /> 离线保存此页
+                  <MessageSquare size={17} />
                 </button>
-                {page.role === 'space_admin' ? (
+              ) : null}
+              <button
+                className={`icon-button subtle header-optional${focusMode ? ' focus-mode-toggle-on' : ''}`}
+                type="button"
+                aria-pressed={focusMode}
+                aria-label={focusMode ? '退出专注写作' : '专注写作'}
+                title={focusMode ? '退出专注写作' : '专注写作'}
+                onClick={() => {
+                  setFocusMode((current) => {
+                    const next = !current;
+                    if (next) setContextPanelOpen(false);
+                    return next;
+                  });
+                }}
+              >
+                <Maximize2 size={16} />
+              </button>
+              <button
+                className="header-button share-button"
+                type="button"
+                onClick={() => setShareOpen(true)}
+              >
+                <Share2 size={16} />
+                分享
+              </button>
+              {canEditStructure ? (
+                <button
+                  ref={pageMenuButtonRef}
+                  className="icon-button subtle"
+                  aria-label="更多"
+                  aria-expanded={pageMenuOpen}
+                  onClick={() => setPageMenuOpen((open) => !open)}
+                >
+                  <MoreHorizontal size={18} />
+                </button>
+              ) : null}
+              {pageMenuOpen ? (
+                <div className="page-action-menu" ref={pageMenuRef}>
                   <button
                     type="button"
                     onClick={() => {
-                      setAccessDialogOpen(true);
+                      setPageMenuOpen(false);
+                      aiRequest
+                        ? setAiRequest(null)
+                        : openAi({ from: null, to: null, selectionText: '' });
+                    }}
+                  >
+                    <Sparkles size={15} /> {aiRequest ? '关闭 AI' : '询问 AI'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAppearanceDialogOpen(true);
                       setPageMenuOpen(false);
                     }}
                   >
-                    <LockKeyhole size={15} /> 访问权限
+                    <Sparkles size={15} /> 自定义页面
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoveParentId(page.parentId ?? '');
-                    setMoveDialogOpen(true);
-                    setPageMenuOpen(false);
-                  }}
-                >
-                  <FolderInput size={15} /> 移动页面
-                </button>
-                <button type="button" onClick={() => void copyCurrentPage()}>
-                  <Copy size={15} /> 创建副本
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPageMenuOpen(false);
-                    window.setTimeout(() => transcribeInput.current?.click(), 0);
-                  }}
-                >
-                  <Music2 size={15} /> 上传会议录音
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPageMenuOpen(false);
-                    void promptDialog({
-                      title: '发布为模板',
-                      message: '这个页面会进入组织模板目录，其他成员可以复制使用。',
-                      label: '模板名称',
-                      defaultValue: page.title,
-                    }).then((name) => {
-                      if (!name) return;
-                      setPageActionBusy(true);
-                      void publishWorkspaceTemplate(page.organizationId, {
-                        name,
-                        pageId: page.id,
-                      })
-                        .catch((reason: unknown) =>
-                          setPageActionError(
-                            reason instanceof Error ? reason.message : '无法发布模板',
-                          ),
-                        )
-                        .finally(() => setPageActionBusy(false));
-                    });
-                  }}
-                >
-                  <FileText size={15} /> 发布为模板
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPageMenuOpen(false);
-                    void listOrganizationDatabases(page.organizationId).then(async (result) => {
-                      const names = result.databases
-                        .map((item) => `${item.title} (${item.id.slice(0, 8)})`)
-                        .join('\n');
-                      const picked = await promptDialog({
-                        title: '链接已有数据库',
-                        message: names || '当前组织还没有数据库。',
-                        label: '数据库 ID',
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPageMenuOpen(false);
+                      void setOfflinePin(page.id, true);
+                    }}
+                  >
+                    <Download size={15} /> 离线保存此页
+                  </button>
+                  {page.role === 'space_admin' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccessDialogOpen(true);
+                        setPageMenuOpen(false);
+                      }}
+                    >
+                      <LockKeyhole size={15} /> 访问权限
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoveParentId(page.parentId ?? '');
+                      setMoveDialogOpen(true);
+                      setPageMenuOpen(false);
+                    }}
+                  >
+                    <FolderInput size={15} /> 移动页面
+                  </button>
+                  <button type="button" onClick={() => void copyCurrentPage()}>
+                    <Copy size={15} /> 创建副本
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPageMenuOpen(false);
+                      window.setTimeout(() => transcribeInput.current?.click(), 0);
+                    }}
+                  >
+                    <Music2 size={15} /> 上传会议录音
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPageMenuOpen(false);
+                      void promptDialog({
+                        title: '发布为模板',
+                        message: '这个页面会进入组织模板目录，其他成员可以复制使用。',
+                        label: '模板名称',
+                        defaultValue: page.title,
+                      }).then((name) => {
+                        if (!name) return;
+                        setPageActionBusy(true);
+                        void publishWorkspaceTemplate(page.organizationId, {
+                          name,
+                          pageId: page.id,
+                        })
+                          .catch((reason: unknown) =>
+                            setPageActionError(
+                              reason instanceof Error ? reason.message : '无法发布模板',
+                            ),
+                          )
+                          .finally(() => setPageActionBusy(false));
                       });
-                      if (!picked) return;
-                      const match =
-                        result.databases.find((item) => item.id === picked.trim()) ??
-                        result.databases.find((item) => item.id.startsWith(picked.trim()));
-                      if (!match) {
-                        setPageActionError('找不到这个数据库');
-                        return;
-                      }
-                      setPageActionBusy(true);
-                      void setLinkedDatabase(page.id, match.id)
-                        .catch((reason: unknown) =>
-                          setPageActionError(
-                            reason instanceof Error ? reason.message : '无法链接数据库',
-                          ),
-                        )
-                        .finally(() => setPageActionBusy(false));
-                    });
+                    }}
+                  >
+                    <FileText size={15} /> 发布为模板
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPageMenuOpen(false);
+                      void listOrganizationDatabases(page.organizationId).then(async (result) => {
+                        const names = result.databases
+                          .map((item) => `${item.title} (${item.id.slice(0, 8)})`)
+                          .join('\n');
+                        const picked = await promptDialog({
+                          title: '链接已有数据库',
+                          message: names || '当前组织还没有数据库。',
+                          label: '数据库 ID',
+                        });
+                        if (!picked) return;
+                        const match =
+                          result.databases.find((item) => item.id === picked.trim()) ??
+                          result.databases.find((item) => item.id.startsWith(picked.trim()));
+                        if (!match) {
+                          setPageActionError('找不到这个数据库');
+                          return;
+                        }
+                        setPageActionBusy(true);
+                        void setLinkedDatabase(page.id, match.id)
+                          .catch((reason: unknown) =>
+                            setPageActionError(
+                              reason instanceof Error ? reason.message : '无法链接数据库',
+                            ),
+                          )
+                          .finally(() => setPageActionBusy(false));
+                      });
+                    }}
+                  >
+                    <Table2 size={15} /> 链接数据库
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPageMenuOpen(false);
+                      void exportCurrentPage('html');
+                    }}
+                  >
+                    <Download size={15} /> 导出 HTML
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPageMenuOpen(false);
+                      void exportCurrentPage('pdf');
+                    }}
+                  >
+                    <Download size={15} /> 导出 PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPageMenuOpen(false);
+                      void exportCurrentPage('zip');
+                    }}
+                  >
+                    <Download size={15} /> 导出 ZIP
+                  </button>
+                  {!database ? (
+                    <button type="button" onClick={() => void convertToDatabase()}>
+                      <Table2 size={15} /> 转换为数据库
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={siblingIndex <= 0}
+                    onClick={() => void reorderCurrentPage('up')}
+                  >
+                    <ArrowUp size={15} /> 上移
+                  </button>
+                  <button
+                    type="button"
+                    disabled={siblingIndex < 0 || siblingIndex >= siblings.length - 1}
+                    onClick={() => void reorderCurrentPage('down')}
+                  >
+                    <ArrowDown size={15} /> 下移
+                  </button>
+                  <button
+                    className="danger"
+                    type="button"
+                    onClick={() => {
+                      setPageMenuOpen(false);
+                      void removeCurrentPage();
+                    }}
+                  >
+                    <Trash2 size={15} /> 移入回收站
+                  </button>
+                </div>
+              ) : null}
+              {onLogout && !renewTicket ? (
+                <span className="header-global-actions">
+                  <NotificationBell organizationId={page.organizationId} />
+                </span>
+              ) : null}
+              <HeaderAccount
+                identity={identity}
+                organizationName={
+                  activeOrganization?.name ?? (renewTicket ? '只读分享' : undefined)
+                }
+                onOpenSettings={
+                  onLogout && !renewTicket
+                    ? () => window.location.assign('/?settings=1')
+                    : undefined
+                }
+                onLogout={onLogout}
+              />
+            </div>
+          </header>
+
+          <div className="document-scroll">
+            <article
+              className={`document-sheet font-${headerPage.fontStyle} ${headerPage.isFullWidth || database ? 'page-full-width' : ''} ${database ? 'has-database' : ''} ${headerPage.isSmallText ? 'page-small-text' : ''} ${headerPage.coverAttachmentId ? 'has-cover' : ''}`}
+            >
+              {headerPage.coverAttachmentId ? (
+                <div className="page-cover">
+                  <img
+                    src={attachmentDownloadUrl(headerPage.coverAttachmentId)}
+                    alt=""
+                    style={{ objectPosition: headerPage.coverPosition ?? 'center' }}
+                  />
+                </div>
+              ) : null}
+              {headerPage.icon ? (
+                canEditStructure && !renewTicket && !isSwitching ? (
+                  <button
+                    className="page-icon-display"
+                    type="button"
+                    aria-label="修改页面图标"
+                    onClick={() => setAppearanceDialogOpen(true)}
+                  >
+                    {headerPage.icon}
+                  </button>
+                ) : (
+                  <span className="page-icon-display static">{headerPage.icon}</span>
+                )
+              ) : null}
+              {publicSite ? (
+                <PublicSiteBreadcrumbs site={publicSite} currentPageId={headerPage.id} />
+              ) : null}
+              <div className="page-hero">
+                {canEditStructure && !renewTicket && !isSwitching ? (
+                  <div className="page-appearance-actions">
+                    {!headerPage.icon ? (
+                      <button type="button" onClick={() => setAppearanceDialogOpen(true)}>
+                        <Smile size={14} /> 添加图标
+                      </button>
+                    ) : null}
+                    {!headerPage.coverAttachmentId ? (
+                      <button type="button" onClick={() => setAppearanceDialogOpen(true)}>
+                        <ImagePlus size={14} /> 添加封面
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {!renewTicket && !isSwitching ? <PageBacklinks pageId={page.id} /> : null}
+                <input
+                  className="title-input"
+                  value={isSwitching ? headerPage.title : title}
+                  readOnly={!canEdit || isSwitching}
+                  placeholder="无标题"
+                  onChange={(event) => {
+                    const nextTitle = event.target.value;
+                    setTitle(nextTitle);
+                    queueTitleSave(nextTitle);
                   }}
+                  onBlur={() => void flushTitle()}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' && event.key !== 'ArrowDown') return;
+                    event.preventDefault();
+                    editorRef.current?.chain().focus('start').run();
+                  }}
+                  aria-label="页面标题"
+                />
+              </div>
+              {page.isLocked && !isSwitching ? (
+                <div className="page-lock-notice">
+                  <LockKeyhole size={15} /> 页面已锁定，当前为只读模式
+                </div>
+              ) : null}
+              {onLogout && !renewTicket && aiRequest && !isSwitching ? (
+                <PageAiComposer
+                  pageId={page.id}
+                  organizationId={page.organizationId}
+                  pageTitle={page.title}
+                  pageExcerpt={editorRef.current?.getText().slice(0, 6000) ?? ''}
+                  request={aiRequest}
+                  canEdit={canEdit}
+                  onClose={() => setAiRequest(null)}
+                  onInsert={(text) => insertAiText(text, false)}
+                  onReplace={(text) => insertAiText(text, true)}
+                />
+              ) : null}
+              <div className={collab && !collabReady ? 'document-switch-hold' : undefined}>
+                {isSwitching || (collab && !collabReady) ? (
+                  <div className="document-switch-progress" aria-live="polite">
+                    <i />
+                    <span className="sr-only">正在打开页面…</span>
+                  </div>
+                ) : null}
+                {database && database.database.pageId === page.id ? (
+                  <Suspense
+                    fallback={
+                      <div className="editor-loading" aria-live="polite">
+                        <div className="loading-mark" />
+                        <span>正在打开数据库…</span>
+                      </div>
+                    }
+                  >
+                    <DatabaseCanvas
+                      key={database.database.id}
+                      initialSnapshot={database}
+                      canEdit={canEditStructure && !page.isLocked}
+                      actorId={identity.id}
+                    />
+                  </Suspense>
+                ) : collabReady && collab ? (
+                  <CollaborativeEditor
+                    key={page.id}
+                    collab={collab}
+                    identity={identity}
+                    onSelectionQuote={setCommentSelection}
+                    onAskAi={openAi}
+                    onOpenComments={() => {
+                      setContextPanelOpen(true);
+                      setContextTab('comments');
+                    }}
+                    editable={canEdit}
+                    onReady={handleEditorReady}
+                    onUploadFiles={uploadFilesToPage}
+                    onCreateSyncedBlock={createSyncedBlockResource}
+                    onCreateDatabase={createDatabaseResource}
+                    organizationId={page.organizationId}
+                    breadcrumbItems={breadcrumbItems}
+                    pageId={page.id}
+                    publicShareToken={publicShareToken}
+                    publicSiteSlug={publicSite?.slug}
+                  />
+                ) : collab ? (
+                  <CollaborativeEditor
+                    key={collab.pageId}
+                    collab={collab}
+                    identity={identity}
+                    onSelectionQuote={() => undefined}
+                    editable={false}
+                    onReady={() => undefined}
+                    onUploadFiles={async () => undefined}
+                    onCreateSyncedBlock={async () => ''}
+                    organizationId={page.organizationId}
+                    breadcrumbItems={breadcrumbItems}
+                    pageId={collab.pageId}
+                    publicShareToken={publicShareToken}
+                    publicSiteSlug={publicSite?.slug}
+                  />
+                ) : (
+                  <div className="editor-loading" aria-live="polite">
+                    <div className="loading-mark" />
+                    <span>正在打开页面…</span>
+                  </div>
+                )}
+              </div>
+              {pageUpload ? (
+                <div className="page-upload-progress" role="status">
+                  <span>
+                    正在上传 {pageUpload.name} · {pageUpload.percent}%
+                  </span>
+                  <i style={{ width: `${pageUpload.percent}%` }} />
+                </div>
+              ) : null}
+            </article>
+          </div>
+        </main>
+
+        {publicSite && siteSearchOpen && publicSiteSessionId ? (
+          <PublicSiteSearchDialog
+            site={publicSite}
+            sessionId={publicSiteSessionId}
+            onClose={() => setSiteSearchOpen(false)}
+          />
+        ) : null}
+
+        {!renewTicket && contextPanelOpen ? (
+          <aside className="context-panel">
+            <div className="context-tabs">
+              <button
+                className={contextTab === 'comments' ? 'active' : ''}
+                onClick={() => setContextTab('comments')}
+              >
+                <MessageSquare size={16} />
+                评论
+              </button>
+              <button
+                className={contextTab === 'history' ? 'active' : ''}
+                onClick={() => setContextTab('history')}
+              >
+                <Clock3 size={16} />
+                历史
+              </button>
+              <button
+                className={contextTab === 'attachments' ? 'active' : ''}
+                onClick={() => setContextTab('attachments')}
+              >
+                <Paperclip size={16} />
+                附件
+              </button>
+            </div>
+            {contextTab === 'comments' ? (
+              <CommentsPanel
+                pageId={page.id}
+                canComment={page.role !== 'viewer'}
+                focusedThreadId={focusedCommentThreadId}
+                selection={commentSelection}
+                clearQuote={() => setCommentSelection(null)}
+              />
+            ) : contextTab === 'history' ? (
+              <RevisionPanel
+                pageId={page.id}
+                flushDocument={flushDocument}
+                getCurrentSnapshot={() => (collab ? Y.encodeStateAsUpdate(collab.ydoc) : null)}
+              />
+            ) : (
+              <AttachmentPanel
+                ref={attachmentPanelRef}
+                pageId={page.id}
+                canEdit={canEdit}
+                onInsert={insertAttachment}
+                onDeleted={removeDeletedAttachmentFromDocument}
+              />
+            )}
+          </aside>
+        ) : null}
+        {appearanceDialogOpen && !renewTicket ? (
+          <PageAppearanceDialog
+            page={page}
+            canManage={canManagePage}
+            onClose={() => setAppearanceDialogOpen(false)}
+            onSaved={(updated) => {
+              if (updated.isLocked !== page.isLocked) {
+                window.location.reload();
+                return;
+              }
+              setPage(updated);
+              setPages((current) =>
+                current.map((candidate) => (candidate.id === updated.id ? updated : candidate)),
+              );
+            }}
+          />
+        ) : null}
+        {moveDialogOpen ? (
+          <div className="dialog-backdrop" role="presentation">
+            <form className="rdocs-dialog" onSubmit={(event) => void submitMove(event)}>
+              <div className="dialog-icon">
+                <FolderInput size={19} />
+              </div>
+              <h2>移动“{page.title}”</h2>
+              <p>页面只能在当前空间内移动，子页面会一起移动。</p>
+              <label>
+                目标位置
+                <select
+                  value={moveParentId}
+                  onChange={(event) => setMoveParentId(event.target.value)}
                 >
-                  <Table2 size={15} /> 链接数据库
-                </button>
+                  <option value="">空间根目录</option>
+                  {pages
+                    .filter((candidate) => !unavailableMoveTargets.has(candidate.id))
+                    .map((candidate) => (
+                      <option key={candidate.id} value={candidate.id}>
+                        {candidate.title}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {pageActionError ? (
+                <p className="dialog-error" role="alert">
+                  {pageActionError}
+                </p>
+              ) : null}
+              <div className="dialog-actions">
                 <button
                   type="button"
-                  onClick={() => {
-                    setPageMenuOpen(false);
-                    void exportCurrentPage('html');
-                  }}
+                  onClick={() => setMoveDialogOpen(false)}
+                  disabled={pageActionBusy}
                 >
-                  <Download size={15} /> 导出 HTML
+                  取消
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPageMenuOpen(false);
-                    void exportCurrentPage('pdf');
-                  }}
-                >
-                  <Download size={15} /> 导出 PDF
+                <button className="primary-button" type="submit" disabled={pageActionBusy}>
+                  {pageActionBusy ? '正在移动…' : '确认移动'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPageMenuOpen(false);
-                    void exportCurrentPage('zip');
-                  }}
-                >
-                  <Download size={15} /> 导出 ZIP
+              </div>
+            </form>
+          </div>
+        ) : null}
+        {shareOpen ? (
+          <div className="dialog-backdrop" role="presentation" onClick={() => setShareOpen(false)}>
+            <section
+              className="rdocs-dialog share-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-label="分享此页面"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <h2>分享此页面</h2>
+              <p>
+                邀请成员一起查看或编辑；邀请对子页面和页面里的数据库同样有效。发给组织外的人时，再创建一条可随时撤销的公开链接。
+              </p>
+              {!renewTicket ? (
+                <PageInvites page={page} canManage={page.role === 'space_admin'} />
+              ) : null}
+              <div className="dialog-actions">
+                <button type="button" onClick={() => setShareOpen(false)}>
+                  关闭
                 </button>
-                {!database ? (
-                  <button type="button" onClick={() => void convertToDatabase()}>
-                    <Table2 size={15} /> 转换为数据库
+                {page.role === 'space_admin' && !renewTicket ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShareOpen(false);
+                      setAccessDialogOpen(true);
+                    }}
+                  >
+                    管理权限
                   </button>
                 ) : null}
                 <button
-                  type="button"
-                  disabled={siblingIndex <= 0}
-                  onClick={() => void reorderCurrentPage('up')}
-                >
-                  <ArrowUp size={15} /> 上移
-                </button>
-                <button
-                  type="button"
-                  disabled={siblingIndex < 0 || siblingIndex >= siblings.length - 1}
-                  onClick={() => void reorderCurrentPage('down')}
-                >
-                  <ArrowDown size={15} /> 下移
-                </button>
-                <button
-                  className="danger"
+                  className="primary-button"
                   type="button"
                   onClick={() => {
-                    setPageMenuOpen(false);
-                    void removeCurrentPage();
+                    void share();
                   }}
                 >
-                  <Trash2 size={15} /> 移入回收站
+                  {copied ? '已复制页面链接' : '复制页面链接'}
                 </button>
               </div>
-            ) : null}
-            {onLogout && !renewTicket ? (
-              <span className="header-global-actions">
-                <NotificationBell organizationId={page.organizationId} />
-              </span>
-            ) : null}
-            <HeaderAccount
-              identity={identity}
-              organizationName={activeOrganization?.name ?? (renewTicket ? '只读分享' : undefined)}
-              onOpenSettings={
-                onLogout && !renewTicket ? () => window.location.assign('/?settings=1') : undefined
-              }
-              onLogout={onLogout}
-            />
+              {!renewTicket ? <ShareLinkSettings pageId={page.id} /> : null}
+            </section>
           </div>
-        </header>
-
-        <div className="document-scroll">
-          <article
-            className={`document-sheet font-${headerPage.fontStyle} ${headerPage.isFullWidth || database ? 'page-full-width' : ''} ${database ? 'has-database' : ''} ${headerPage.isSmallText ? 'page-small-text' : ''} ${headerPage.coverAttachmentId ? 'has-cover' : ''}`}
-          >
-            {headerPage.coverAttachmentId ? (
-              <div className="page-cover">
-                <img
-                  src={attachmentDownloadUrl(headerPage.coverAttachmentId)}
-                  alt=""
-                  style={{ objectPosition: headerPage.coverPosition ?? 'center' }}
-                />
-              </div>
-            ) : null}
-            {headerPage.icon ? (
-              canEditStructure && !renewTicket && !isSwitching ? (
-                <button
-                  className="page-icon-display"
-                  type="button"
-                  aria-label="修改页面图标"
-                  onClick={() => setAppearanceDialogOpen(true)}
-                >
-                  {headerPage.icon}
-                </button>
-              ) : (
-                <span className="page-icon-display static">{headerPage.icon}</span>
-              )
-            ) : null}
-            {publicSite ? (
-              <PublicSiteBreadcrumbs site={publicSite} currentPageId={headerPage.id} />
-            ) : null}
-            <div className="page-hero">
-              {canEditStructure && !renewTicket && !isSwitching ? (
-                <div className="page-appearance-actions">
-                  {!headerPage.icon ? (
-                    <button type="button" onClick={() => setAppearanceDialogOpen(true)}>
-                      <Smile size={14} /> 添加图标
-                    </button>
-                  ) : null}
-                  {!headerPage.coverAttachmentId ? (
-                    <button type="button" onClick={() => setAppearanceDialogOpen(true)}>
-                      <ImagePlus size={14} /> 添加封面
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-              {!renewTicket && !isSwitching ? <PageBacklinks pageId={page.id} /> : null}
-              <input
-                className="title-input"
-                value={isSwitching ? headerPage.title : title}
-                readOnly={!canEdit || isSwitching}
-                placeholder="无标题"
-                onChange={(event) => {
-                  const nextTitle = event.target.value;
-                  setTitle(nextTitle);
-                  queueTitleSave(nextTitle);
-                }}
-                onBlur={() => void flushTitle()}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Enter' && event.key !== 'ArrowDown') return;
-                  event.preventDefault();
-                  editorRef.current?.chain().focus('start').run();
-                }}
-                aria-label="页面标题"
-              />
-            </div>
-            {page.isLocked && !isSwitching ? (
-              <div className="page-lock-notice">
-                <LockKeyhole size={15} /> 页面已锁定，当前为只读模式
-              </div>
-            ) : null}
-            {onLogout && !renewTicket && aiRequest && !isSwitching ? (
-              <PageAiComposer
-                pageId={page.id}
-                organizationId={page.organizationId}
-                pageTitle={page.title}
-                pageExcerpt={editorRef.current?.getText().slice(0, 6000) ?? ''}
-                request={aiRequest}
-                canEdit={canEdit}
-                onClose={() => setAiRequest(null)}
-                onInsert={(text) => insertAiText(text, false)}
-                onReplace={(text) => insertAiText(text, true)}
-              />
-            ) : null}
-            <div className={collab && !collabReady ? 'document-switch-hold' : undefined}>
-              {isSwitching || (collab && !collabReady) ? (
-                <div className="document-switch-progress" aria-live="polite">
-                  <i />
-                  <span className="sr-only">正在打开页面…</span>
-                </div>
-              ) : null}
-              {database && database.database.pageId === page.id ? (
-                <Suspense
-                  fallback={
-                    <div className="editor-loading" aria-live="polite">
-                      <div className="loading-mark" />
-                      <span>正在打开数据库…</span>
-                    </div>
-                  }
-                >
-                  <DatabaseCanvas
-                    key={database.database.id}
-                    initialSnapshot={database}
-                    canEdit={canEditStructure && !page.isLocked}
-                    actorId={identity.id}
-                  />
-                </Suspense>
-              ) : collabReady && collab ? (
-                <CollaborativeEditor
-                  key={page.id}
-                  collab={collab}
-                  identity={identity}
-                  onSelectionQuote={setCommentSelection}
-                  onAskAi={openAi}
-                  onOpenComments={() => {
-                    setContextPanelOpen(true);
-                    setContextTab('comments');
-                  }}
-                  editable={canEdit}
-                  onReady={handleEditorReady}
-                  onUploadFiles={uploadFilesToPage}
-                  onCreateSyncedBlock={createSyncedBlockResource}
-                  onCreateDatabase={createDatabaseResource}
-                  organizationId={page.organizationId}
-                  breadcrumbItems={breadcrumbItems}
-                  pageId={page.id}
-                  publicShareToken={publicShareToken}
-                  publicSiteSlug={publicSite?.slug}
-                />
-              ) : collab ? (
-                <CollaborativeEditor
-                  key={collab.pageId}
-                  collab={collab}
-                  identity={identity}
-                  onSelectionQuote={() => undefined}
-                  editable={false}
-                  onReady={() => undefined}
-                  onUploadFiles={async () => undefined}
-                  onCreateSyncedBlock={async () => ''}
-                  organizationId={page.organizationId}
-                  breadcrumbItems={breadcrumbItems}
-                  pageId={collab.pageId}
-                  publicShareToken={publicShareToken}
-                  publicSiteSlug={publicSite?.slug}
-                />
-              ) : (
-                <div className="editor-loading" aria-live="polite">
-                  <div className="loading-mark" />
-                  <span>正在打开页面…</span>
-                </div>
-              )}
-            </div>
-            {pageUpload ? (
-              <div className="page-upload-progress" role="status">
-                <span>
-                  正在上传 {pageUpload.name} · {pageUpload.percent}%
-                </span>
-                <i style={{ width: `${pageUpload.percent}%` }} />
-              </div>
-            ) : null}
-          </article>
-        </div>
-      </main>
-
-      {publicSite && siteSearchOpen && publicSiteSessionId ? (
-        <PublicSiteSearchDialog
-          site={publicSite}
-          sessionId={publicSiteSessionId}
-          onClose={() => setSiteSearchOpen(false)}
-        />
-      ) : null}
-
-      {!renewTicket && contextPanelOpen ? (
-        <aside className="context-panel">
-          <div className="context-tabs">
-            <button
-              className={contextTab === 'comments' ? 'active' : ''}
-              onClick={() => setContextTab('comments')}
-            >
-              <MessageSquare size={16} />
-              评论
-            </button>
-            <button
-              className={contextTab === 'history' ? 'active' : ''}
-              onClick={() => setContextTab('history')}
-            >
-              <Clock3 size={16} />
-              历史
-            </button>
-            <button
-              className={contextTab === 'attachments' ? 'active' : ''}
-              onClick={() => setContextTab('attachments')}
-            >
-              <Paperclip size={16} />
-              附件
-            </button>
-          </div>
-          {contextTab === 'comments' ? (
-            <CommentsPanel
-              pageId={page.id}
-              canComment={page.role !== 'viewer'}
-              focusedThreadId={focusedCommentThreadId}
-              selection={commentSelection}
-              clearQuote={() => setCommentSelection(null)}
+        ) : null}
+        {accessDialogOpen ? (
+          <PageAccessDialog page={page} onClose={() => setAccessDialogOpen(false)} />
+        ) : null}
+        {templateDialogOpen && activeSpace ? (
+          <TemplateDialog space={activeSpace} onClose={() => setTemplateDialogOpen(false)} />
+        ) : null}
+        {trashDialogOpen && activeSpace ? (
+          <SpaceTrashDialog space={activeSpace} onClose={() => setTrashDialogOpen(false)} />
+        ) : null}
+        {discoveryTab ? (
+          <Suspense fallback={null}>
+            <DiscoveryDialog
+              organizationId={page.organizationId}
+              initialTab={discoveryTab}
+              onClose={() => setDiscoveryTab(null)}
+              onCreatePage={() => void createAndOpenPage(null)}
+              pages={pages}
+              spaces={organizationSpaces}
             />
-          ) : contextTab === 'history' ? (
-            <RevisionPanel
-              pageId={page.id}
-              flushDocument={flushDocument}
-              getCurrentSnapshot={() => (collab ? Y.encodeStateAsUpdate(collab.ydoc) : null)}
-            />
-          ) : (
-            <AttachmentPanel
-              ref={attachmentPanelRef}
-              pageId={page.id}
-              canEdit={canEdit}
-              onInsert={insertAttachment}
-              onDeleted={removeDeletedAttachmentFromDocument}
-            />
-          )}
-        </aside>
-      ) : null}
-      {appearanceDialogOpen && !renewTicket ? (
-        <PageAppearanceDialog
-          page={page}
-          canManage={canManagePage}
-          onClose={() => setAppearanceDialogOpen(false)}
-          onSaved={(updated) => {
-            if (updated.isLocked !== page.isLocked) {
-              window.location.reload();
-              return;
-            }
-            setPage(updated);
-            setPages((current) =>
-              current.map((candidate) => (candidate.id === updated.id ? updated : candidate)),
-            );
-          }}
-        />
-      ) : null}
-      {moveDialogOpen ? (
-        <div className="dialog-backdrop" role="presentation">
-          <form className="rdocs-dialog" onSubmit={(event) => void submitMove(event)}>
-            <div className="dialog-icon">
-              <FolderInput size={19} />
-            </div>
-            <h2>移动“{page.title}”</h2>
-            <p>页面只能在当前空间内移动，子页面会一起移动。</p>
-            <label>
-              目标位置
-              <select
-                value={moveParentId}
-                onChange={(event) => setMoveParentId(event.target.value)}
-              >
-                <option value="">空间根目录</option>
-                {pages
-                  .filter((candidate) => !unavailableMoveTargets.has(candidate.id))
-                  .map((candidate) => (
-                    <option key={candidate.id} value={candidate.id}>
-                      {candidate.title}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            {pageActionError ? (
-              <p className="dialog-error" role="alert">
-                {pageActionError}
-              </p>
-            ) : null}
-            <div className="dialog-actions">
-              <button
-                type="button"
-                onClick={() => setMoveDialogOpen(false)}
-                disabled={pageActionBusy}
-              >
-                取消
-              </button>
-              <button className="primary-button" type="submit" disabled={pageActionBusy}>
-                {pageActionBusy ? '正在移动…' : '确认移动'}
-              </button>
-            </div>
-          </form>
-        </div>
-      ) : null}
-      {shareOpen ? (
-        <div className="dialog-backdrop" role="presentation" onClick={() => setShareOpen(false)}>
-          <section
-            className="rdocs-dialog share-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label="分享此页面"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2>分享此页面</h2>
-            <p>
-              邀请成员一起查看或编辑；邀请对子页面和页面里的数据库同样有效。发给组织外的人时，再创建一条可随时撤销的公开链接。
-            </p>
-            {!renewTicket ? (
-              <PageInvites page={page} canManage={page.role === 'space_admin'} />
-            ) : null}
-            <div className="dialog-actions">
-              <button type="button" onClick={() => setShareOpen(false)}>
-                关闭
-              </button>
-              {page.role === 'space_admin' && !renewTicket ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShareOpen(false);
-                    setAccessDialogOpen(true);
-                  }}
-                >
-                  管理权限
-                </button>
-              ) : null}
-              <button
-                className="primary-button"
-                type="button"
-                onClick={() => {
-                  void share();
-                }}
-              >
-                {copied ? '已复制页面链接' : '复制页面链接'}
-              </button>
-            </div>
-            {!renewTicket ? <ShareLinkSettings pageId={page.id} /> : null}
-          </section>
-        </div>
-      ) : null}
-      {accessDialogOpen ? (
-        <PageAccessDialog page={page} onClose={() => setAccessDialogOpen(false)} />
-      ) : null}
-      {templateDialogOpen && activeSpace ? (
-        <TemplateDialog space={activeSpace} onClose={() => setTemplateDialogOpen(false)} />
-      ) : null}
-      {trashDialogOpen && activeSpace ? (
-        <SpaceTrashDialog space={activeSpace} onClose={() => setTrashDialogOpen(false)} />
-      ) : null}
-      {discoveryTab ? (
-        <Suspense fallback={null}>
-          <DiscoveryDialog
-            organizationId={page.organizationId}
-            initialTab={discoveryTab}
-            onClose={() => setDiscoveryTab(null)}
-            onCreatePage={() => void createAndOpenPage(null)}
-            pages={pages}
-            spaces={organizationSpaces}
-          />
-        </Suspense>
-      ) : null}
-      {pageActionError && !moveDialogOpen ? (
-        <p className="page-action-error" role="alert">
-          {pageActionError}
-        </p>
-      ) : null}
-    </div>
+          </Suspense>
+        ) : null}
+        {pageActionError && !moveDialogOpen ? (
+          <p className="page-action-error" role="alert">
+            {pageActionError}
+          </p>
+        ) : null}
+      </div>
+    </PeekBodyContext.Provider>
   );
 }
 
@@ -4241,6 +4273,176 @@ function PageTreeItem({
         </p>
       ) : null}
     </li>
+  );
+}
+
+/**
+ * A database row's page body inside its side peek: its own collaborative
+ * session (WebSocket with the HTTP fallback, like the main editor), shown
+ * once the document has synced so nothing is written over an empty doc.
+ */
+function PeekPageBody({
+  pageId,
+  identity,
+  organizationId,
+  spaceId,
+  editable,
+}: {
+  pageId: string;
+  identity: LocalIdentity;
+  organizationId: string;
+  spaceId: string;
+  editable: boolean;
+}) {
+  const [collab, setCollab] = useState<{ ydoc: Y.Doc; provider: WebsocketProvider } | null>(null);
+  const [state, setState] = useState<'connecting' | 'synced' | 'error'>('connecting');
+  const [upload, setUpload] = useState<{ name: string; percent: number } | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    let cleanup = () => undefined as void;
+    setState('connecting');
+    void getCollabTicket(pageId, identity)
+      .then(({ ticket }) => {
+        if (disposed) return;
+        const ydoc = new Y.Doc();
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const provider = new WebsocketProvider(
+          `${protocol}//${window.location.host}/collab`,
+          pageId,
+          ydoc,
+          {
+            params: { ticket },
+            maxBackoffTime: 2_000,
+            WebSocketPolyfill: ChunkingWebSocket as unknown as typeof WebSocket,
+          },
+        );
+        provider.awareness.setLocalStateField('user', {
+          id: identity.id,
+          name: identity.name,
+          color: identity.color,
+        });
+        const transport = new HttpCollaborationTransport({
+          pageId,
+          document: ydoc,
+          awareness: provider.awareness,
+          ticket,
+          renewTicket: async () => {
+            const fresh = (await getCollabTicket(pageId, identity)).ticket;
+            (provider as WebsocketProvider & { params: Record<string, string> }).params.ticket =
+              fresh;
+            provider.disconnect();
+            provider.connect();
+            return fresh;
+          },
+          onState: (next) => {
+            if (disposed) return;
+            if (next === 'synced') setState('synced');
+            else if (next === 'forbidden' || next === 'rebased') setState('error');
+          },
+        });
+        provider.on('sync', (synced: boolean) => {
+          if (!disposed && synced) setState('synced');
+        });
+        provider.on('status', ({ status }: { status: string }) => {
+          transport.setSocketLive(status === 'connected');
+        });
+        transport.setSocketLive(true);
+        void transport.start();
+        setCollab({ ydoc, provider });
+        cleanup = () => {
+          void transport
+            .flushNow()
+            .catch(() => undefined)
+            .finally(() => {
+              transport.stop();
+              provider.destroy();
+              ydoc.destroy();
+            });
+        };
+      })
+      .catch(() => {
+        if (!disposed) setState('error');
+      });
+    return () => {
+      disposed = true;
+      cleanup();
+    };
+  }, [identity, pageId]);
+
+  const uploadFiles = useCallback(
+    async (files: File[], target?: Editor | null) => {
+      for (const file of files) {
+        const invalid = validateAttachmentFile(file);
+        if (invalid) {
+          showToast(invalid);
+          continue;
+        }
+        setUpload({ name: file.name, percent: 0 });
+        try {
+          const result = await uploadAttachment(pageId, file, (uploaded, total) =>
+            setUpload({
+              name: file.name,
+              percent: total ? Math.round((uploaded / total) * 100) : 0,
+            }),
+          );
+          if (target?.isEditable) insertAttachments(target, [result.attachment]);
+        } catch (reason) {
+          showToast(reason instanceof Error ? reason.message : '附件上传失败');
+        }
+      }
+      setUpload(null);
+    },
+    [pageId],
+  );
+  const createSyncedBlockResource = useCallback(
+    async (snapshot?: Uint8Array) => (await createSyncedBlock(pageId, snapshot)).syncedBlock.id,
+    [pageId],
+  );
+  const createDatabaseResource = useCallback(async () => {
+    const { page: created } = await createPage('未命名数据库', pageId, spaceId);
+    const snapshot = await createPageDatabase(created.id);
+    return { databaseId: snapshot.database.id, pageId: created.id, title: created.title };
+  }, [pageId, spaceId]);
+
+  if (state === 'error') {
+    return (
+      <p className="database-peek-hint">
+        正文暂时无法打开，请
+        <a href={`/p/${encodeURIComponent(pageId)}`}>以完整页面打开</a>。
+      </p>
+    );
+  }
+  if (!collab || state !== 'synced') {
+    return (
+      <div className="database-peek-loading" aria-live="polite">
+        <span className="mini-spinner" /> 正在打开正文…
+      </div>
+    );
+  }
+  return (
+    <>
+      <CollaborativeEditor
+        collab={collab}
+        identity={identity}
+        onSelectionQuote={() => undefined}
+        editable={editable}
+        onReady={() => undefined}
+        onUploadFiles={uploadFiles}
+        onCreateSyncedBlock={createSyncedBlockResource}
+        onCreateDatabase={createDatabaseResource}
+        organizationId={organizationId}
+        breadcrumbItems={[]}
+        pageId={pageId}
+      />
+      {upload ? (
+        <div className="page-upload-progress" role="status">
+          <span>
+            正在上传 {upload.name} · {upload.percent}%
+          </span>
+          <i style={{ width: `${upload.percent}%` }} />
+        </div>
+      ) : null}
+    </>
   );
 }
 

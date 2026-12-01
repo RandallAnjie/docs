@@ -64,6 +64,7 @@ import {
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -152,6 +153,7 @@ import {
 import { DatabaseAutomationDialog } from './AutomationBuilder';
 import { Floating } from './floating';
 import { navigateToPage } from './navigation';
+import { PeekBodyContext } from './peek-context';
 import { useDismissable } from './dismissable';
 import { matchesMediaQuery } from './sidebar-chrome';
 import { DatabaseFilterPanel, DatabaseSortPanel } from './DatabaseViewControls';
@@ -2523,9 +2525,13 @@ function RecordDrawer({
   properties: DatabasePropertySummary[];
   row: DatabaseRowSummary;
 }) {
+  const renderBody = useContext(PeekBodyContext);
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      // Esc inside the body editor belongs to the editor (menus, selection).
+      if (event.key === 'Escape' && !(event.target as Element | null)?.closest?.('.ProseMirror')) {
+        onClose();
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -2584,11 +2590,15 @@ function RecordDrawer({
                 </div>
               ))}
           </div>
-          <p className="database-peek-hint">
-            正文、评论和历史版本请
-            <a href={`/p/${encodeURIComponent(row.pageId)}`}>以完整页面打开</a>
-            后编辑。
-          </p>
+          {renderBody ? (
+            <div className="database-peek-editor">{renderBody(row.pageId, canEdit)}</div>
+          ) : (
+            <p className="database-peek-hint">
+              正文、评论和历史版本请
+              <a href={`/p/${encodeURIComponent(row.pageId)}`}>以完整页面打开</a>
+              后编辑。
+            </p>
+          )}
         </div>
       </div>
     </>,
