@@ -113,6 +113,8 @@ export interface PageSummary {
   collaborationEnabled: boolean;
   aclVersion: number;
   role?: SpaceRole;
+  /** Open in the sidebar tree, shared by everyone; null = default (open if it has sub-pages). */
+  sidebarExpanded?: boolean | null;
 }
 
 export type JsonPrimitive = string | number | boolean | null;

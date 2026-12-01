@@ -482,6 +482,23 @@ export function getDatabaseLiveTicket(
   });
 }
 
+export function getSpaceLiveTicket(
+  spaceId: string,
+): Promise<{ ticket: string; expiresAt: number }> {
+  return request(`/api/spaces/${encodeURIComponent(spaceId)}/live-ticket`, { method: 'POST' });
+}
+
+/** Open/closed in the sidebar for everyone (null = back to the default). */
+export function setPageSidebarExpanded(
+  pageId: string,
+  expanded: boolean | null,
+): Promise<{ ok: true; expanded: boolean | null }> {
+  return request(`/api/pages/${encodeURIComponent(pageId)}/sidebar-expanded`, {
+    method: 'PUT',
+    body: JSON.stringify({ expanded }),
+  });
+}
+
 export function getArchivedDatabaseRows(databaseId: string): Promise<DatabaseSnapshot> {
   return request(`/api/databases/${encodeURIComponent(databaseId)}?archived=true`);
 }

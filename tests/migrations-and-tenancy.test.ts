@@ -122,6 +122,7 @@ const MIGRATIONS = [
   '0038_notion_import_jobs.sql',
   '0039_notion_import_retries.sql',
   '0040_notion_sync.sql',
+  '0041_page_sidebar_expanded.sql',
 ] as const;
 
 function migratedDatabase(migrations: ReadonlyArray<string> = MIGRATIONS): DatabaseSync {

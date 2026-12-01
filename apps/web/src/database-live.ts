@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { getDatabaseLiveTicket } from './api';
+import { getDatabaseLiveTicket, getSpaceLiveTicket } from './api';
 
 export interface DatabaseViewer {
   id: string;
@@ -55,12 +55,47 @@ export function useDatabaseLive(
   databaseId: string,
   onChange: (message: Extract<DatabaseLiveMessage, { type: 'changed' }>) => void,
 ): DatabaseViewer[] {
+  return useLiveRoom(
+    databaseId,
+    () => getDatabaseLiveTicket(databaseId),
+    (ticket) =>
+      `/database-live/${encodeURIComponent(databaseId)}?ticket=${encodeURIComponent(ticket)}`,
+    onChange,
+  );
+}
+
+/**
+ * The sidebar tree of a space, live: `onChange` runs when anyone creates,
+ * moves, renames, deletes or opens/closes a page in it.
+ */
+export function useSpaceLive(
+  spaceId: string | null,
+  onChange: (message: Extract<DatabaseLiveMessage, { type: 'changed' }>) => void,
+): void {
+  useLiveRoom(
+    spaceId,
+    () => getSpaceLiveTicket(spaceId!),
+    (ticket) => `/space-live/${encodeURIComponent(spaceId!)}?ticket=${encodeURIComponent(ticket)}`,
+    onChange,
+  );
+}
+
+function useLiveRoom(
+  key: string | null,
+  getTicket: () => Promise<{ ticket: string }>,
+  path: (ticket: string) => string,
+  onChange: (message: Extract<DatabaseLiveMessage, { type: 'changed' }>) => void,
+): DatabaseViewer[] {
   const [viewers, setViewers] = useState<DatabaseViewer[]>([]);
   const changeRef = useRef(onChange);
   changeRef.current = onChange;
+  const ticketRef = useRef(getTicket);
+  ticketRef.current = getTicket;
+  const pathRef = useRef(path);
+  pathRef.current = path;
 
   useEffect(() => {
-    if (typeof WebSocket === 'undefined') return;
+    if (!key || typeof WebSocket === 'undefined') return;
     let disposed = false;
     let socket: WebSocket | null = null;
     let attempt = 0;
@@ -69,11 +104,11 @@ export function useDatabaseLive(
     const connect = async () => {
       if (disposed) return;
       try {
-        const { ticket } = await getDatabaseLiveTicket(databaseId);
+        const { ticket } = await ticketRef.current();
         if (disposed) return;
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const next = new WebSocket(
-          `${protocol}//${window.location.host}/database-live/${encodeURIComponent(databaseId)}?ticket=${encodeURIComponent(ticket)}`,
+          `${protocol}//${window.location.host}${pathRef.current(ticket)}`,
         );
         socket = next;
         next.addEventListener('open', () => {
@@ -112,7 +147,7 @@ export function useDatabaseLive(
       socket?.close();
       setViewers([]);
     };
-  }, [databaseId]);
+  }, [key]);
 
   return viewers;
 }
