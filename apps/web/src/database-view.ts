@@ -104,7 +104,77 @@ const SEMANTIC_TONES: ReadonlyArray<readonly [RegExp, number]> = [
   [/^低$|^low$|^p3$/i, GRAY],
 ];
 
+/** Notion's tag colours by name, in the order its colour menu lists them. */
+export const OPTION_COLOR_NAMES = [
+  'default',
+  'gray',
+  'brown',
+  'orange',
+  'yellow',
+  'green',
+  'blue',
+  'purple',
+  'pink',
+  'red',
+] as const;
+export type OptionColorName = (typeof OPTION_COLOR_NAMES)[number];
+
+export const OPTION_COLOR_LABELS: Record<OptionColorName, string> = {
+  default: '默认',
+  gray: '灰色',
+  brown: '棕色',
+  orange: '橙色',
+  yellow: '黄色',
+  green: '绿色',
+  blue: '蓝色',
+  purple: '紫色',
+  pink: '粉色',
+  red: '红色',
+};
+
+export const NAMED_SWATCHES: Record<OptionColorName, OptionSwatch> = {
+  default: { background: 'rgb(42 28 0 / 7%)', color: 'rgb(44 44 43)', dot: 'rgb(142 139 134)' },
+  gray: OPTION_PALETTE[GRAY]!,
+  brown: OPTION_PALETTE[7]!,
+  orange: OPTION_PALETTE[ORANGE]!,
+  yellow: OPTION_PALETTE[YELLOW]!,
+  green: OPTION_PALETTE[GREEN]!,
+  blue: OPTION_PALETTE[BLUE]!,
+  purple: OPTION_PALETTE[4]!,
+  pink: OPTION_PALETTE[5]!,
+  red: OPTION_PALETTE[RED]!,
+};
+
+/**
+ * Chosen colours ride along with the option-name lists they belong to, so
+ * every chip drawn from a property's options picks them up.
+ */
+const chosenColors = new WeakMap<readonly string[], Readonly<Record<string, JsonValue>>>();
+
+export function withOptionColors(
+  options: string[],
+  config: Readonly<Record<string, JsonValue>>,
+): string[] {
+  const colors = config.optionColors;
+  if (colors && typeof colors === 'object' && !Array.isArray(colors)) {
+    chosenColors.set(options, colors as Record<string, JsonValue>);
+  }
+  return options;
+}
+
+export function chosenOptionColor(
+  name: string,
+  options?: readonly string[],
+): OptionColorName | null {
+  const color = options ? chosenColors.get(options)?.[name] : undefined;
+  return typeof color === 'string' && (OPTION_COLOR_NAMES as readonly string[]).includes(color)
+    ? (color as OptionColorName)
+    : null;
+}
+
 export function optionSwatch(name: string, options?: readonly string[]): OptionSwatch {
+  const chosen = chosenOptionColor(name, options);
+  if (chosen) return NAMED_SWATCHES[chosen];
   for (const [pattern, tone] of SEMANTIC_TONES) {
     if (pattern.test(name.trim())) return OPTION_PALETTE[tone]!;
   }

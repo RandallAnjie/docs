@@ -536,7 +536,13 @@ export function createDatabaseProperty(
 export function updateDatabaseProperty(
   databaseId: string,
   propertyId: string,
-  input: { name?: string; config?: Record<string, JsonValue> },
+  input: {
+    name?: string;
+    config?: Record<string, JsonValue>;
+    /** Options renamed / deleted: rows using them change too. */
+    optionRenames?: { from: string; to: string }[];
+    optionDeletes?: string[];
+  },
 ): Promise<{ property: DatabasePropertySummary }> {
   return request(
     `/api/databases/${encodeURIComponent(databaseId)}/properties/${encodeURIComponent(propertyId)}`,

@@ -142,6 +142,12 @@ import {
   orderedVisibleDatabaseProperties,
   resizeDatabaseDate,
   optionSwatch,
+  withOptionColors,
+  chosenOptionColor,
+  NAMED_SWATCHES,
+  OPTION_COLOR_LABELS,
+  OPTION_COLOR_NAMES,
+  type OptionColorName,
   cellCopyText,
   compactUrl,
   defaultColumnWidth,
@@ -337,13 +343,16 @@ function valueText(value: JsonValue | undefined): string {
 function optionNames(property: DatabasePropertySummary): string[] {
   const options = property.config.options;
   if (!Array.isArray(options)) return [];
-  return options.flatMap((option) => {
-    if (typeof option === 'string') return [option];
-    if (option && typeof option === 'object' && !Array.isArray(option)) {
-      return typeof option.name === 'string' ? [option.name] : [];
-    }
-    return [];
-  });
+  return withOptionColors(
+    options.flatMap((option) => {
+      if (typeof option === 'string') return [option];
+      if (option && typeof option === 'object' && !Array.isArray(option)) {
+        return typeof option.name === 'string' ? [option.name] : [];
+      }
+      return [];
+    }),
+    property.config,
+  );
 }
 
 function titleProperty(properties: DatabasePropertySummary[]): DatabasePropertySummary | undefined {
@@ -1588,6 +1597,7 @@ function TableFieldHeader({
   onToggleWrap,
   onFilter,
   onGroup,
+  onUpdateOptions,
 }: {
   property: DatabasePropertySummary;
   selected: boolean;
@@ -1611,7 +1621,15 @@ function TableFieldHeader({
   onToggleWrap: () => void;
   onFilter?: () => void;
   onGroup?: () => void;
+  onUpdateOptions?: (change: OptionsChange) => Promise<void>;
 }) {
+  const [editAnchor, setEditAnchor] = useState<HTMLButtonElement | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  useEffect(() => {
+    if (!menuOpen) setEditOpen(false);
+  }, [menuOpen]);
+  const hasOptions =
+    Boolean(onUpdateOptions) && ['select', 'status', 'multi_select'].includes(property.type);
   const inputRef = useRef<HTMLInputElement>(null);
   const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null);
   const [sortAnchor, setSortAnchor] = useState<HTMLButtonElement | null>(null);
@@ -1704,10 +1722,34 @@ function TableFieldHeader({
                 }}
               />
             </div>
-            <button type="button" role="menuitem" onClick={onConfigure}>
+            <button
+              ref={setEditAnchor}
+              type="button"
+              role="menuitem"
+              aria-expanded={hasOptions ? editOpen : undefined}
+              onClick={() => (hasOptions ? setEditOpen((open) => !open) : onConfigure())}
+            >
               <Settings2 size={16} /> 编辑属性
               <ChevronRight size={14} className="database-menu-chevron" />
             </button>
+            {hasOptions ? (
+              <Floating
+                anchor={editAnchor}
+                open={editOpen}
+                onClose={() => setEditOpen(false)}
+                side
+                className="database-field-menu-pop database-field-submenu database-options-menu"
+              >
+                <OptionsEditor
+                  property={property}
+                  onChange={(change) => onUpdateOptions!(change)}
+                />
+                <hr />
+                <button type="button" role="menuitem" onClick={onConfigure}>
+                  <Settings2 size={16} /> 更多设置
+                </button>
+              </Floating>
+            ) : null}
             {property.type !== 'title' ? (
               <button type="button" role="menuitem" onClick={onConfigure}>
                 <RefreshCw size={16} /> 更改类型
@@ -1734,6 +1776,7 @@ function TableFieldHeader({
               anchor={sortAnchor}
               open={sortOpen}
               onClose={() => setSortOpen(false)}
+              side
               className="database-field-menu-pop database-field-submenu"
             >
               <button type="button" role="menuitem" onClick={() => onSort('ascending')}>
@@ -1811,6 +1854,7 @@ function TableDatabaseView({
   onExpandRow,
   onAddProperty,
   renameProperty,
+  updateOptions,
   deleteProperty,
   createRow,
   createProperty,
@@ -2229,6 +2273,9 @@ function TableDatabaseView({
                         frozenPropertyId: index === configuredFrozenIndex ? null : property.id,
                       });
                     }}
+                    onUpdateOptions={
+                      updateOptions ? (change) => updateOptions(property, change) : undefined
+                    }
                     onFilter={() => {
                       setFieldMenuId(null);
                       const existing = Array.isArray(view.config.filters)
@@ -2582,6 +2629,199 @@ function TableDatabaseView({
   );
 }
 
+interface OptionsChange {
+  options: string[];
+  colors: Record<string, string>;
+  renames?: { from: string; to: string }[];
+  deletes?: string[];
+}
+
+/**
+ * Notion's "编辑属性" for option properties: the options list (drag to
+ * reorder, + to add) and, per option, rename / delete / colour.
+ */
+function OptionsEditor({
+  property,
+  onChange,
+}: {
+  property: DatabasePropertySummary;
+  onChange: (change: OptionsChange) => Promise<void>;
+}) {
+  const names = optionNames(property);
+  const storedColors =
+    property.config.optionColors &&
+    typeof property.config.optionColors === 'object' &&
+    !Array.isArray(property.config.optionColors)
+      ? (property.config.optionColors as Record<string, JsonValue>)
+      : {};
+  const colors: Record<string, string> = Object.fromEntries(
+    Object.entries(storedColors).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  );
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [openOption, setOpenOption] = useState<string | null>(null);
+  const [optionAnchor, setOptionAnchor] = useState<HTMLElement | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const save = (change: Partial<OptionsChange>) => onChange({ options: names, colors, ...change });
+  const add = () => {
+    const name = draft.trim();
+    setDraft('');
+    setAdding(false);
+    if (!name || names.includes(name)) return;
+    void save({ options: [...names, name] });
+  };
+  const rename = (from: string, to: string) => {
+    const next = to.trim();
+    if (!next || next === from || names.includes(next)) return;
+    const nextColors = { ...colors };
+    if (nextColors[from]) {
+      nextColors[next] = nextColors[from]!;
+      delete nextColors[from];
+    }
+    void save({
+      options: names.map((name) => (name === from ? next : name)),
+      colors: nextColors,
+      renames: [{ from, to: next }],
+    });
+    setOpenOption(null);
+  };
+  const remove = (name: string) => {
+    const nextColors = { ...colors };
+    delete nextColors[name];
+    void save({
+      options: names.filter((candidate) => candidate !== name),
+      colors: nextColors,
+      deletes: [name],
+    });
+    setOpenOption(null);
+  };
+  const recolor = (name: string, color: OptionColorName) =>
+    void save({ colors: { ...colors, [name]: color } });
+  const move = (name: string, before: string | null) => {
+    const rest = names.filter((candidate) => candidate !== name);
+    const index = before ? rest.indexOf(before) : rest.length;
+    rest.splice(index < 0 ? rest.length : index, 0, name);
+    void save({ options: rest });
+  };
+  const current = openOption ? chosenOptionColor(openOption, names) : null;
+  return (
+    <div className="database-options-editor">
+      <div className="database-options-heading">
+        <span>选项</span>
+        <button type="button" aria-label="添加选项" onClick={() => setAdding(true)}>
+          <Plus size={16} />
+        </button>
+      </div>
+      {adding ? (
+        <input
+          className="database-options-new"
+          autoFocus
+          value={draft}
+          placeholder="输入选项名称"
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={add}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              add();
+            }
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              setAdding(false);
+              setDraft('');
+            }
+          }}
+        />
+      ) : null}
+      {names.map((name) => (
+        <div
+          key={name}
+          className={`database-options-row${dragging === name ? ' is-dragging' : ''}`}
+          draggable
+          onDragStart={(event) => {
+            setDragging(name);
+            event.dataTransfer.effectAllowed = 'move';
+          }}
+          onDragEnd={() => setDragging(null)}
+          onDragOver={(event) => {
+            if (dragging && dragging !== name) event.preventDefault();
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            if (dragging && dragging !== name) move(dragging, name);
+            setDragging(null);
+          }}
+        >
+          <GripVertical size={14} className="database-options-grip" aria-hidden="true" />
+          <OptionChip name={name} options={names} status={property.type === 'status'} />
+          <button
+            type="button"
+            className="database-options-more"
+            aria-label={`编辑选项${name}`}
+            aria-expanded={openOption === name}
+            onClick={(event) => {
+              setOptionAnchor(event.currentTarget);
+              setOpenOption((open) => (open === name ? null : name));
+            }}
+          >
+            <ChevronRight size={14} />
+          </button>
+        </div>
+      ))}
+      <Floating
+        anchor={optionAnchor}
+        open={Boolean(openOption)}
+        onClose={() => setOpenOption(null)}
+        side
+        className="database-field-menu-pop database-option-menu"
+      >
+        {openOption ? (
+          <>
+            <div className="database-field-menu-name">
+              <input
+                key={openOption}
+                defaultValue={openOption}
+                aria-label="选项名称"
+                autoFocus
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    rename(openOption, event.currentTarget.value);
+                  }
+                }}
+                onBlur={(event) => rename(openOption, event.currentTarget.value)}
+              />
+            </div>
+            <button type="button" role="menuitem" onClick={() => remove(openOption)}>
+              <Trash2 size={16} /> 删除
+            </button>
+            <hr />
+            <p className="database-option-menu-heading">颜色</p>
+            {OPTION_COLOR_NAMES.map((color) => (
+              <button
+                key={color}
+                type="button"
+                role="menuitemradio"
+                aria-checked={current === color}
+                onClick={() => recolor(openOption, color)}
+              >
+                <i
+                  className="database-option-swatch"
+                  style={{ background: NAMED_SWATCHES[color].background }}
+                />
+                {OPTION_COLOR_LABELS[color]}
+                {current === color ? <Check size={14} className="database-menu-chevron" /> : null}
+              </button>
+            ))}
+          </>
+        ) : null}
+      </Floating>
+    </div>
+  );
+}
+
 interface DatabaseViewProps {
   organizationId: string;
   actorId: string;
@@ -2607,6 +2847,7 @@ interface DatabaseViewProps {
   onExpandRow?: (row: DatabaseRowSummary) => void;
   onAddProperty?: () => void;
   renameProperty?: (property: DatabasePropertySummary, name: string) => Promise<void>;
+  updateOptions?: (property: DatabasePropertySummary, change: OptionsChange) => Promise<void>;
   deleteProperty?: (property: DatabasePropertySummary) => Promise<void>;
   createProperty?: (input: {
     name: string;
@@ -6537,6 +6778,24 @@ export function DatabaseCanvas({
           } catch (reason) {
             setError(reason instanceof Error ? reason.message : '无法新建字段');
             return null;
+          }
+        }
+      : undefined,
+    updateOptions: editable
+      ? async (property, change) => {
+          try {
+            await updateDatabaseProperty(snapshot.database.id, property.id, {
+              config: {
+                ...property.config,
+                options: change.options,
+                optionColors: change.colors,
+              },
+              optionRenames: change.renames,
+              optionDeletes: change.deletes,
+            });
+            await refresh();
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : '无法保存选项');
           }
         }
       : undefined,

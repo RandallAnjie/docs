@@ -17823,3 +17823,108 @@ a:focus-visible,
 .database-table.database-table-grid thead .database-col-check input:checked {
   opacity: 1;
 }
+
+/* "编辑属性" for option properties: Notion's options list and colour menu. */
+.floating-layer.database-options-menu {
+  width: 280px;
+}
+.database-options-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  color: rgb(125 122 117);
+  font-size: 12px;
+  font-weight: 500;
+}
+.database-options-heading button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(125 122 117);
+  cursor: pointer;
+}
+.database-options-heading button:hover {
+  background: rgb(33 27 23 / 5%);
+}
+.database-options-new {
+  width: calc(100% - 8px);
+  height: 28px;
+  margin: 2px 4px 4px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(42 28 0 / 4%);
+  box-shadow: inset 0 0 0 1px rgb(39 131 222 / 57%);
+  font: inherit;
+  font-size: 14px;
+}
+.database-options-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 4px 0 6px;
+  border-radius: 6px;
+  cursor: grab;
+}
+.database-options-row:hover {
+  background: rgb(33 27 23 / 5%);
+}
+.database-options-row.is-dragging {
+  opacity: 0.4;
+}
+.database-options-grip {
+  flex: 0 0 auto;
+  color: rgb(161 158 153);
+}
+.database-options-row .database-option-chip {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.database-options-more {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(161 158 153);
+  cursor: pointer;
+}
+.database-options-more:hover,
+.database-options-more[aria-expanded='true'] {
+  background: rgb(33 27 23 / 8%);
+  color: rgb(44 44 43);
+}
+.floating-layer.database-option-menu {
+  width: 220px;
+}
+.database-option-menu-heading {
+  margin: 4px 8px 2px;
+  color: rgb(125 122 117);
+  font-size: 12px;
+  font-weight: 500;
+}
+.database-option-swatch {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgb(28 19 1 / 11%);
+}
+.floating-layer .database-options-row > .database-options-more {
+  margin-left: auto;
+}
+.floating-layer .database-options-row > .database-option-chip {
+  flex: 0 1 auto;
+}
