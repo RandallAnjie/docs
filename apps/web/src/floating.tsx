@@ -41,6 +41,30 @@ export function placeAnchored(input: {
 }
 
 /**
+ * Place a sub-menu beside its item (Notion): to the right when it fits,
+ * else to the left; top-aligned with the item and kept on screen.
+ */
+export function placeBeside(input: {
+  anchor: { top: number; bottom: number; left: number; right: number };
+  width: number;
+  height: number;
+  viewportWidth: number;
+  viewportHeight: number;
+}): AnchoredPosition {
+  const { anchor, width, height, viewportWidth, viewportHeight } = input;
+  const rightRoom = viewportWidth - anchor.right - GAP - MARGIN;
+  const left =
+    width <= rightRoom ? anchor.right + GAP : Math.max(MARGIN, anchor.left - GAP - width);
+  const maxHeight = Math.max(120, viewportHeight - 2 * MARGIN);
+  const shownHeight = Math.min(height, maxHeight);
+  const top = Math.min(
+    Math.max(MARGIN, anchor.top - 4),
+    Math.max(MARGIN, viewportHeight - MARGIN - shownHeight),
+  );
+  return { left, top, maxHeight };
+}
+
+/**
  * A menu or popover rendered into <body> so no scroll container or stacking
  * context can clip or cover it. Closes on outside pointer down and Escape.
  */
@@ -49,6 +73,7 @@ export function Floating({
   open,
   onClose,
   align = 'start',
+  side = false,
   className = '',
   role = 'menu',
   children,
@@ -57,6 +82,8 @@ export function Floating({
   open: boolean;
   onClose: () => void;
   align?: 'start' | 'end';
+  /** Open beside the anchor (a sub-menu) instead of below it. */
+  side?: boolean;
   className?: string;
   role?: string;
   children: ReactNode;
@@ -72,21 +99,19 @@ export function Floating({
     const place = () => {
       if (!box.current) return;
       const rect = anchor.getBoundingClientRect();
-      setPosition(
-        placeAnchored({
-          anchor: rect,
-          width: box.current.offsetWidth,
-          height: box.current.scrollHeight,
-          viewportWidth: window.innerWidth,
-          viewportHeight: window.innerHeight,
-          align,
-        }),
-      );
+      const measured = {
+        anchor: rect,
+        width: box.current.offsetWidth,
+        height: box.current.scrollHeight,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+      };
+      setPosition(side ? placeBeside(measured) : placeAnchored({ ...measured, align }));
     };
     place();
     window.addEventListener('resize', place);
     return () => window.removeEventListener('resize', place);
-  }, [align, anchor, open]);
+  }, [align, anchor, open, side]);
 
   // Outside pointer down and Escape close it; opening it closes other menus
   // unless its anchor sits inside one of them (a sub-menu).

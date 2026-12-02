@@ -68,17 +68,21 @@ export interface OptionSwatch {
   dot: string;
 }
 
-/** Tag colors in the order options are colored: blue, green, yellow, orange, purple, pink, red, brown, gray. */
+/**
+ * Tag colors in the order options are colored: blue, green, yellow, orange,
+ * purple, pink, red, brown, gray. Backgrounds and text colors are the ones
+ * Notion renders (measured); translucent so they sit on any row tint.
+ */
 const OPTION_PALETTE: readonly OptionSwatch[] = [
-  { background: 'rgb(211 229 239)', color: 'rgb(24 51 71)', dot: 'rgb(91 151 189)' },
-  { background: 'rgb(219 237 219)', color: 'rgb(28 56 41)', dot: 'rgb(108 155 125)' },
-  { background: 'rgb(253 236 200)', color: 'rgb(64 44 27)', dot: 'rgb(203 148 52)' },
-  { background: 'rgb(250 222 201)', color: 'rgb(73 41 14)', dot: 'rgb(217 115 13)' },
-  { background: 'rgb(232 222 238)', color: 'rgb(65 36 84)', dot: 'rgb(154 109 215)' },
-  { background: 'rgb(245 224 233)', color: 'rgb(76 35 55)', dot: 'rgb(193 76 138)' },
-  { background: 'rgb(255 226 221)', color: 'rgb(93 23 21)', dot: 'rgb(205 60 58)' },
-  { background: 'rgb(238 224 218)', color: 'rgb(68 42 30)', dot: 'rgb(140 46 0)' },
-  { background: 'rgb(227 226 224)', color: 'rgb(50 48 44)', dot: 'rgb(145 145 142)' },
+  { background: 'rgb(0 118 217 / 20.4%)', color: 'rgb(38 74 114)', dot: 'rgb(39 131 222)' },
+  { background: 'rgb(0 96 38 / 15.7%)', color: 'rgb(42 83 60)', dot: 'rgb(70 161 113)' },
+  { background: 'rgb(209 156 0 / 28.2%)', color: 'rgb(101 81 33)', dot: 'rgb(203 148 52)' },
+  { background: 'rgb(196 88 0 / 20.4%)', color: 'rgb(106 66 34)', dot: 'rgb(217 115 13)' },
+  { background: 'rgb(92 0 163 / 14%)', color: 'rgb(85 59 105)', dot: 'rgb(154 109 215)' },
+  { background: 'rgb(183 0 78 / 15.3%)', color: 'rgb(104 53 78)', dot: 'rgb(193 76 138)' },
+  { background: 'rgb(206 24 0 / 16.5%)', color: 'rgb(109 53 49)', dot: 'rgb(205 60 58)' },
+  { background: 'rgb(127 51 0 / 15.7%)', color: 'rgb(88 68 55)', dot: 'rgb(159 107 83)' },
+  { background: 'rgb(28 19 1 / 11%)', color: 'rgb(73 72 70)', dot: 'rgb(142 139 134)' },
 ];
 
 const BLUE = 0;
@@ -100,7 +104,77 @@ const SEMANTIC_TONES: ReadonlyArray<readonly [RegExp, number]> = [
   [/^低$|^low$|^p3$/i, GRAY],
 ];
 
+/** Notion's tag colours by name, in the order its colour menu lists them. */
+export const OPTION_COLOR_NAMES = [
+  'default',
+  'gray',
+  'brown',
+  'orange',
+  'yellow',
+  'green',
+  'blue',
+  'purple',
+  'pink',
+  'red',
+] as const;
+export type OptionColorName = (typeof OPTION_COLOR_NAMES)[number];
+
+export const OPTION_COLOR_LABELS: Record<OptionColorName, string> = {
+  default: '默认',
+  gray: '灰色',
+  brown: '棕色',
+  orange: '橙色',
+  yellow: '黄色',
+  green: '绿色',
+  blue: '蓝色',
+  purple: '紫色',
+  pink: '粉色',
+  red: '红色',
+};
+
+export const NAMED_SWATCHES: Record<OptionColorName, OptionSwatch> = {
+  default: { background: 'rgb(42 28 0 / 7%)', color: 'rgb(44 44 43)', dot: 'rgb(142 139 134)' },
+  gray: OPTION_PALETTE[GRAY]!,
+  brown: OPTION_PALETTE[7]!,
+  orange: OPTION_PALETTE[ORANGE]!,
+  yellow: OPTION_PALETTE[YELLOW]!,
+  green: OPTION_PALETTE[GREEN]!,
+  blue: OPTION_PALETTE[BLUE]!,
+  purple: OPTION_PALETTE[4]!,
+  pink: OPTION_PALETTE[5]!,
+  red: OPTION_PALETTE[RED]!,
+};
+
+/**
+ * Chosen colours ride along with the option-name lists they belong to, so
+ * every chip drawn from a property's options picks them up.
+ */
+const chosenColors = new WeakMap<readonly string[], Readonly<Record<string, JsonValue>>>();
+
+export function withOptionColors(
+  options: string[],
+  config: Readonly<Record<string, JsonValue>>,
+): string[] {
+  const colors = config.optionColors;
+  if (colors && typeof colors === 'object' && !Array.isArray(colors)) {
+    chosenColors.set(options, colors as Record<string, JsonValue>);
+  }
+  return options;
+}
+
+export function chosenOptionColor(
+  name: string,
+  options?: readonly string[],
+): OptionColorName | null {
+  const color = options ? chosenColors.get(options)?.[name] : undefined;
+  return typeof color === 'string' && (OPTION_COLOR_NAMES as readonly string[]).includes(color)
+    ? (color as OptionColorName)
+    : null;
+}
+
 export function optionSwatch(name: string, options?: readonly string[]): OptionSwatch {
+  const chosen = chosenOptionColor(name, options);
+  if (chosen) return NAMED_SWATCHES[chosen];
   for (const [pattern, tone] of SEMANTIC_TONES) {
     if (pattern.test(name.trim())) return OPTION_PALETTE[tone]!;
   }
