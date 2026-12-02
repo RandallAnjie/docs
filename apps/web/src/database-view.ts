@@ -68,17 +68,21 @@ export interface OptionSwatch {
   dot: string;
 }
 
-/** Tag colors in the order options are colored: blue, green, yellow, orange, purple, pink, red, brown, gray. */
+/**
+ * Tag colors in the order options are colored: blue, green, yellow, orange,
+ * purple, pink, red, brown, gray. Backgrounds and text colors are the ones
+ * Notion renders (measured); translucent so they sit on any row tint.
+ */
 const OPTION_PALETTE: readonly OptionSwatch[] = [
-  { background: 'rgb(211 229 239)', color: 'rgb(24 51 71)', dot: 'rgb(91 151 189)' },
-  { background: 'rgb(219 237 219)', color: 'rgb(28 56 41)', dot: 'rgb(108 155 125)' },
-  { background: 'rgb(253 236 200)', color: 'rgb(64 44 27)', dot: 'rgb(203 148 52)' },
-  { background: 'rgb(250 222 201)', color: 'rgb(73 41 14)', dot: 'rgb(217 115 13)' },
-  { background: 'rgb(232 222 238)', color: 'rgb(65 36 84)', dot: 'rgb(154 109 215)' },
-  { background: 'rgb(245 224 233)', color: 'rgb(76 35 55)', dot: 'rgb(193 76 138)' },
-  { background: 'rgb(255 226 221)', color: 'rgb(93 23 21)', dot: 'rgb(205 60 58)' },
-  { background: 'rgb(238 224 218)', color: 'rgb(68 42 30)', dot: 'rgb(140 46 0)' },
-  { background: 'rgb(227 226 224)', color: 'rgb(50 48 44)', dot: 'rgb(145 145 142)' },
+  { background: 'rgb(0 118 217 / 20.4%)', color: 'rgb(38 74 114)', dot: 'rgb(39 131 222)' },
+  { background: 'rgb(0 96 38 / 15.7%)', color: 'rgb(42 83 60)', dot: 'rgb(70 161 113)' },
+  { background: 'rgb(209 156 0 / 28.2%)', color: 'rgb(101 81 33)', dot: 'rgb(203 148 52)' },
+  { background: 'rgb(196 88 0 / 20.4%)', color: 'rgb(106 66 34)', dot: 'rgb(217 115 13)' },
+  { background: 'rgb(92 0 163 / 14%)', color: 'rgb(85 59 105)', dot: 'rgb(154 109 215)' },
+  { background: 'rgb(183 0 78 / 15.3%)', color: 'rgb(104 53 78)', dot: 'rgb(193 76 138)' },
+  { background: 'rgb(206 24 0 / 16.5%)', color: 'rgb(109 53 49)', dot: 'rgb(205 60 58)' },
+  { background: 'rgb(127 51 0 / 15.7%)', color: 'rgb(88 68 55)', dot: 'rgb(159 107 83)' },
+  { background: 'rgb(28 19 1 / 11%)', color: 'rgb(73 72 70)', dot: 'rgb(142 139 134)' },
 ];
 
 const BLUE = 0;

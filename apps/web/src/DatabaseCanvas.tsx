@@ -55,6 +55,7 @@ import {
   Pin,
   WrapText,
   ListFilter,
+  RefreshCw,
   Upload,
   MoreHorizontal,
   GripVertical,
@@ -125,6 +126,7 @@ import {
   applyDatabaseView,
   databaseAggregationValue,
   filterOperatorLabel,
+  filterOperatorsFor,
   filterValueLabel,
   databaseCalendarDays,
   cellDayRange,
@@ -1584,6 +1586,8 @@ function TableFieldHeader({
   onFreeze,
   wrapped,
   onToggleWrap,
+  onFilter,
+  onGroup,
 }: {
   property: DatabasePropertySummary;
   selected: boolean;
@@ -1605,9 +1609,16 @@ function TableFieldHeader({
   onFreeze: () => void;
   wrapped: boolean;
   onToggleWrap: () => void;
+  onFilter?: () => void;
+  onGroup?: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null);
+  const [sortAnchor, setSortAnchor] = useState<HTMLButtonElement | null>(null);
+  const [sortOpen, setSortOpen] = useState(false);
+  useEffect(() => {
+    if (!menuOpen) setSortOpen(false);
+  }, [menuOpen]);
   useEffect(() => {
     if (renaming) inputRef.current?.select();
   }, [renaming]);
@@ -1635,10 +1646,14 @@ function TableFieldHeader({
         />
       ) : (
         <button
+          ref={setMenuAnchor}
           type="button"
           className="database-field-select"
-          title="单击选中整列，双击重命名"
-          onClick={onSelect}
+          title="单击打开属性菜单，双击重命名"
+          onClick={() => {
+            onSelect();
+            if (canEdit) onToggleMenu();
+          }}
           onDoubleClick={() => {
             if (canEdit) onStartRename();
           }}
@@ -1650,7 +1665,6 @@ function TableFieldHeader({
       {canEdit ? (
         <div className="database-field-menu-wrap">
           <button
-            ref={setMenuAnchor}
             type="button"
             className="database-field-menu"
             aria-label={`${property.name}字段菜单`}
@@ -1666,50 +1680,104 @@ function TableFieldHeader({
             anchor={menuAnchor}
             open={menuOpen}
             onClose={onToggleMenu}
-            align="end"
+            align="start"
             className="database-field-menu-pop"
           >
-            <button type="button" role="menuitem" onClick={() => onSort('ascending')}>
-              <ArrowUp size={14} /> 升序
+            {/* Notion's column menu: rename at the top, then property, view and
+                column actions in three groups. */}
+            <div className="database-field-menu-name">
+              <span aria-hidden="true">{propertyTypeIcon(property.type, 16)}</span>
+              <input
+                defaultValue={property.name}
+                maxLength={100}
+                aria-label="属性名称"
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    onCommitRename(event.currentTarget.value);
+                  }
+                }}
+                onBlur={(event) => {
+                  if (event.currentTarget.value.trim() !== property.name) {
+                    onCommitRename(event.currentTarget.value);
+                  }
+                }}
+              />
+            </div>
+            <button type="button" role="menuitem" onClick={onConfigure}>
+              <Settings2 size={16} /> 编辑属性
+              <ChevronRight size={14} className="database-menu-chevron" />
             </button>
-            <button type="button" role="menuitem" onClick={() => onSort('descending')}>
-              <ArrowDown size={14} /> 降序
+            {property.type !== 'title' ? (
+              <button type="button" role="menuitem" onClick={onConfigure}>
+                <RefreshCw size={16} /> 更改类型
+                <ChevronRight size={14} className="database-menu-chevron" />
+              </button>
+            ) : null}
+            <hr />
+            {onFilter ? (
+              <button type="button" role="menuitem" onClick={onFilter}>
+                <ListFilter size={16} /> 筛选
+              </button>
+            ) : null}
+            <button
+              ref={setSortAnchor}
+              type="button"
+              role="menuitem"
+              aria-expanded={sortOpen}
+              onClick={() => setSortOpen((open) => !open)}
+            >
+              <ArrowUpDown size={16} /> 排序
+              <ChevronRight size={14} className="database-menu-chevron" />
+            </button>
+            <Floating
+              anchor={sortAnchor}
+              open={sortOpen}
+              onClose={() => setSortOpen(false)}
+              className="database-field-menu-pop database-field-submenu"
+            >
+              <button type="button" role="menuitem" onClick={() => onSort('ascending')}>
+                <ArrowUp size={16} /> 升序
+              </button>
+              <button type="button" role="menuitem" onClick={() => onSort('descending')}>
+                <ArrowDown size={16} /> 降序
+              </button>
+            </Floating>
+            {onGroup ? (
+              <button type="button" role="menuitem" onClick={onGroup}>
+                <Layers size={16} /> 群组
+              </button>
+            ) : null}
+            <button type="button" role="menuitem" aria-pressed={frozen} onClick={onFreeze}>
+              <Pin size={16} /> {frozen ? '取消冻结' : '冻结'}
+            </button>
+            {property.type !== 'title' ? (
+              <button type="button" role="menuitem" onClick={onHide}>
+                <EyeOff size={16} /> 隐藏
+              </button>
+            ) : null}
+            <button type="button" role="menuitem" aria-pressed={wrapped} onClick={onToggleWrap}>
+              <WrapText size={16} /> {wrapped ? '取消内容换行显示' : '内容换行显示'}
             </button>
             <hr />
-            <button type="button" role="menuitem" onClick={onConfigure}>
-              <Settings2 size={14} /> 字段配置
-            </button>
             {onInsert ? (
               <>
                 <button type="button" role="menuitem" onClick={() => onInsert('left')}>
-                  <ArrowLeftToLine size={14} /> 在左侧插入字段
+                  <ArrowLeftToLine size={16} /> 在左侧插入
                 </button>
                 <button type="button" role="menuitem" onClick={() => onInsert('right')}>
-                  <ArrowRightToLine size={14} /> 在右侧插入字段
+                  <ArrowRightToLine size={16} /> 在右侧插入
                 </button>
               </>
             ) : null}
             {onDuplicate && property.type !== 'title' ? (
               <button type="button" role="menuitem" onClick={onDuplicate}>
-                <Copy size={14} /> 复制字段
-              </button>
-            ) : null}
-            <hr />
-            <button type="button" role="menuitem" aria-pressed={frozen} onClick={onFreeze}>
-              <Pin size={14} /> {frozen ? '取消冻结' : '冻结到此列'}
-            </button>
-            <button type="button" role="menuitem" aria-pressed={wrapped} onClick={onToggleWrap}>
-              <WrapText size={14} /> {wrapped ? '取消自动换行' : '自动换行'}
-            </button>
-            <hr />
-            {property.type !== 'title' ? (
-              <button type="button" role="menuitem" onClick={onHide}>
-                <EyeOff size={14} /> 隐藏字段
+                <Copy size={16} /> 创建属性副本
               </button>
             ) : null}
             {property.type !== 'title' ? (
               <button type="button" role="menuitem" className="danger" onClick={onDelete}>
-                <Trash2 size={14} /> 删除字段
+                <Trash2 size={16} /> 删除属性
               </button>
             ) : null}
           </Floating>
@@ -2161,6 +2229,33 @@ function TableDatabaseView({
                         frozenPropertyId: index === configuredFrozenIndex ? null : property.id,
                       });
                     }}
+                    onFilter={() => {
+                      setFieldMenuId(null);
+                      const existing = Array.isArray(view.config.filters)
+                        ? view.config.filters
+                        : [];
+                      void updateViewConfig({
+                        ...view.config,
+                        filters: [
+                          ...existing,
+                          {
+                            propertyId: property.id,
+                            operator: filterOperatorsFor(property.type)[0] ?? 'contains',
+                            value: null,
+                          },
+                        ],
+                      });
+                    }}
+                    onGroup={
+                      ['select', 'status', 'multi_select', 'checkbox', 'person'].includes(
+                        property.type,
+                      )
+                        ? () => {
+                            setFieldMenuId(null);
+                            void updateViewConfig({ ...view.config, groupPropertyId: property.id });
+                          }
+                        : undefined
+                    }
                     wrapped={wrappedIds.has(property.id)}
                     onToggleWrap={() => {
                       setFieldMenuId(null);
@@ -6678,7 +6773,7 @@ export function DatabaseCanvas({
           {editable ? (
             <div className="database-new-split">
               <button type="button" disabled={busy} onClick={() => void addRow()}>
-                <Plus size={14} /> 新建
+                新建
               </button>
               <button
                 type="button"
