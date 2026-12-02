@@ -29,6 +29,8 @@ import {
   LayoutTemplate,
   Layers,
   Link2,
+  PenLine,
+  SlidersHorizontal,
   List,
   Mail,
   ListPlus,
@@ -55,6 +57,7 @@ import {
   Pin,
   WrapText,
   ListFilter,
+  RefreshCw,
   Upload,
   MoreHorizontal,
   GripVertical,
@@ -125,6 +128,7 @@ import {
   applyDatabaseView,
   databaseAggregationValue,
   filterOperatorLabel,
+  filterOperatorsFor,
   filterValueLabel,
   databaseCalendarDays,
   cellDayRange,
@@ -140,6 +144,13 @@ import {
   orderedVisibleDatabaseProperties,
   resizeDatabaseDate,
   optionSwatch,
+  withOptionColors,
+  chosenOptionColor,
+  NAMED_SWATCHES,
+  OPTION_COLOR_LABELS,
+  OPTION_COLOR_NAMES,
+  type OptionColorName,
+  type OptionSwatch,
   cellCopyText,
   compactUrl,
   defaultColumnWidth,
@@ -335,13 +346,16 @@ function valueText(value: JsonValue | undefined): string {
 function optionNames(property: DatabasePropertySummary): string[] {
   const options = property.config.options;
   if (!Array.isArray(options)) return [];
-  return options.flatMap((option) => {
-    if (typeof option === 'string') return [option];
-    if (option && typeof option === 'object' && !Array.isArray(option)) {
-      return typeof option.name === 'string' ? [option.name] : [];
-    }
-    return [];
-  });
+  return withOptionColors(
+    options.flatMap((option) => {
+      if (typeof option === 'string') return [option];
+      if (option && typeof option === 'object' && !Array.isArray(option)) {
+        return typeof option.name === 'string' ? [option.name] : [];
+      }
+      return [];
+    }),
+    property.config,
+  );
 }
 
 function titleProperty(properties: DatabasePropertySummary[]): DatabasePropertySummary | undefined {
@@ -949,6 +963,23 @@ function PlaceCell({
       ) : null}
     </div>
   );
+}
+
+/**
+ * A board column's colours (Notion): a faint tint of the group's colour,
+ * and the group colour for its count and "新建"; grey groups stay neutral.
+ */
+function boardGroupStyle(swatch: OptionSwatch | null): React.CSSProperties {
+  const neutral = !swatch || swatch === NAMED_SWATCHES.gray || swatch === NAMED_SWATCHES.default;
+  return {
+    '--group-tint': neutral
+      ? 'rgb(66 35 3 / 3%)'
+      : `color-mix(in srgb, ${swatch.dot} 5%, transparent)`,
+    '--group-ring': neutral
+      ? 'rgb(42 28 0 / 7%)'
+      : `color-mix(in srgb, ${swatch.dot} 10%, transparent)`,
+    '--group-ink': neutral ? 'rgb(95 94 89)' : swatch.dot,
+  } as React.CSSProperties;
 }
 
 function OptionChip({
@@ -1584,6 +1615,9 @@ function TableFieldHeader({
   onFreeze,
   wrapped,
   onToggleWrap,
+  onFilter,
+  onGroup,
+  onUpdateOptions,
 }: {
   property: DatabasePropertySummary;
   selected: boolean;
@@ -1605,9 +1639,24 @@ function TableFieldHeader({
   onFreeze: () => void;
   wrapped: boolean;
   onToggleWrap: () => void;
+  onFilter?: () => void;
+  onGroup?: () => void;
+  onUpdateOptions?: (change: OptionsChange) => Promise<void>;
 }) {
+  const [editAnchor, setEditAnchor] = useState<HTMLButtonElement | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  useEffect(() => {
+    if (!menuOpen) setEditOpen(false);
+  }, [menuOpen]);
+  const hasOptions =
+    Boolean(onUpdateOptions) && ['select', 'status', 'multi_select'].includes(property.type);
   const inputRef = useRef<HTMLInputElement>(null);
   const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null);
+  const [sortAnchor, setSortAnchor] = useState<HTMLButtonElement | null>(null);
+  const [sortOpen, setSortOpen] = useState(false);
+  useEffect(() => {
+    if (!menuOpen) setSortOpen(false);
+  }, [menuOpen]);
   useEffect(() => {
     if (renaming) inputRef.current?.select();
   }, [renaming]);
@@ -1635,10 +1684,14 @@ function TableFieldHeader({
         />
       ) : (
         <button
+          ref={setMenuAnchor}
           type="button"
           className="database-field-select"
-          title="单击选中整列，双击重命名"
-          onClick={onSelect}
+          title="单击打开属性菜单，双击重命名"
+          onClick={() => {
+            onSelect();
+            if (canEdit) onToggleMenu();
+          }}
           onDoubleClick={() => {
             if (canEdit) onStartRename();
           }}
@@ -1650,7 +1703,6 @@ function TableFieldHeader({
       {canEdit ? (
         <div className="database-field-menu-wrap">
           <button
-            ref={setMenuAnchor}
             type="button"
             className="database-field-menu"
             aria-label={`${property.name}字段菜单`}
@@ -1666,50 +1718,129 @@ function TableFieldHeader({
             anchor={menuAnchor}
             open={menuOpen}
             onClose={onToggleMenu}
-            align="end"
+            align="start"
             className="database-field-menu-pop"
           >
-            <button type="button" role="menuitem" onClick={() => onSort('ascending')}>
-              <ArrowUp size={14} /> 升序
+            {/* Notion's column menu: rename at the top, then property, view and
+                column actions in three groups. */}
+            <div className="database-field-menu-name">
+              <span aria-hidden="true">{propertyTypeIcon(property.type, 16)}</span>
+              <input
+                defaultValue={property.name}
+                maxLength={100}
+                aria-label="属性名称"
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    onCommitRename(event.currentTarget.value);
+                  }
+                }}
+                onBlur={(event) => {
+                  if (event.currentTarget.value.trim() !== property.name) {
+                    onCommitRename(event.currentTarget.value);
+                  }
+                }}
+              />
+            </div>
+            <button
+              ref={setEditAnchor}
+              type="button"
+              role="menuitem"
+              aria-expanded={hasOptions ? editOpen : undefined}
+              onClick={() => (hasOptions ? setEditOpen((open) => !open) : onConfigure())}
+            >
+              <Settings2 size={16} /> 编辑属性
+              <ChevronRight size={14} className="database-menu-chevron" />
             </button>
-            <button type="button" role="menuitem" onClick={() => onSort('descending')}>
-              <ArrowDown size={14} /> 降序
+            {hasOptions ? (
+              <Floating
+                anchor={editAnchor}
+                open={editOpen}
+                onClose={() => setEditOpen(false)}
+                side
+                className="database-field-menu-pop database-field-submenu database-options-menu"
+              >
+                <OptionsEditor
+                  property={property}
+                  onChange={(change) => onUpdateOptions!(change)}
+                />
+                <hr />
+                <button type="button" role="menuitem" onClick={onConfigure}>
+                  <Settings2 size={16} /> 更多设置
+                </button>
+              </Floating>
+            ) : null}
+            {property.type !== 'title' ? (
+              <button type="button" role="menuitem" onClick={onConfigure}>
+                <RefreshCw size={16} /> 更改类型
+                <ChevronRight size={14} className="database-menu-chevron" />
+              </button>
+            ) : null}
+            <hr />
+            {onFilter ? (
+              <button type="button" role="menuitem" onClick={onFilter}>
+                <ListFilter size={16} /> 筛选
+              </button>
+            ) : null}
+            <button
+              ref={setSortAnchor}
+              type="button"
+              role="menuitem"
+              aria-expanded={sortOpen}
+              onClick={() => setSortOpen((open) => !open)}
+            >
+              <ArrowUpDown size={16} /> 排序
+              <ChevronRight size={14} className="database-menu-chevron" />
+            </button>
+            <Floating
+              anchor={sortAnchor}
+              open={sortOpen}
+              onClose={() => setSortOpen(false)}
+              side
+              className="database-field-menu-pop database-field-submenu"
+            >
+              <button type="button" role="menuitem" onClick={() => onSort('ascending')}>
+                <ArrowUp size={16} /> 升序
+              </button>
+              <button type="button" role="menuitem" onClick={() => onSort('descending')}>
+                <ArrowDown size={16} /> 降序
+              </button>
+            </Floating>
+            {onGroup ? (
+              <button type="button" role="menuitem" onClick={onGroup}>
+                <Layers size={16} /> 群组
+              </button>
+            ) : null}
+            <button type="button" role="menuitem" aria-pressed={frozen} onClick={onFreeze}>
+              <Pin size={16} /> {frozen ? '取消冻结' : '冻结'}
+            </button>
+            {property.type !== 'title' ? (
+              <button type="button" role="menuitem" onClick={onHide}>
+                <EyeOff size={16} /> 隐藏
+              </button>
+            ) : null}
+            <button type="button" role="menuitem" aria-pressed={wrapped} onClick={onToggleWrap}>
+              <WrapText size={16} /> {wrapped ? '取消内容换行显示' : '内容换行显示'}
             </button>
             <hr />
-            <button type="button" role="menuitem" onClick={onConfigure}>
-              <Settings2 size={14} /> 字段配置
-            </button>
             {onInsert ? (
               <>
                 <button type="button" role="menuitem" onClick={() => onInsert('left')}>
-                  <ArrowLeftToLine size={14} /> 在左侧插入字段
+                  <ArrowLeftToLine size={16} /> 在左侧插入
                 </button>
                 <button type="button" role="menuitem" onClick={() => onInsert('right')}>
-                  <ArrowRightToLine size={14} /> 在右侧插入字段
+                  <ArrowRightToLine size={16} /> 在右侧插入
                 </button>
               </>
             ) : null}
             {onDuplicate && property.type !== 'title' ? (
               <button type="button" role="menuitem" onClick={onDuplicate}>
-                <Copy size={14} /> 复制字段
-              </button>
-            ) : null}
-            <hr />
-            <button type="button" role="menuitem" aria-pressed={frozen} onClick={onFreeze}>
-              <Pin size={14} /> {frozen ? '取消冻结' : '冻结到此列'}
-            </button>
-            <button type="button" role="menuitem" aria-pressed={wrapped} onClick={onToggleWrap}>
-              <WrapText size={14} /> {wrapped ? '取消自动换行' : '自动换行'}
-            </button>
-            <hr />
-            {property.type !== 'title' ? (
-              <button type="button" role="menuitem" onClick={onHide}>
-                <EyeOff size={14} /> 隐藏字段
+                <Copy size={16} /> 创建属性副本
               </button>
             ) : null}
             {property.type !== 'title' ? (
               <button type="button" role="menuitem" className="danger" onClick={onDelete}>
-                <Trash2 size={14} /> 删除字段
+                <Trash2 size={16} /> 删除属性
               </button>
             ) : null}
           </Floating>
@@ -1743,6 +1874,7 @@ function TableDatabaseView({
   onExpandRow,
   onAddProperty,
   renameProperty,
+  updateOptions,
   deleteProperty,
   createRow,
   createProperty,
@@ -2161,6 +2293,36 @@ function TableDatabaseView({
                         frozenPropertyId: index === configuredFrozenIndex ? null : property.id,
                       });
                     }}
+                    onUpdateOptions={
+                      updateOptions ? (change) => updateOptions(property, change) : undefined
+                    }
+                    onFilter={() => {
+                      setFieldMenuId(null);
+                      const existing = Array.isArray(view.config.filters)
+                        ? view.config.filters
+                        : [];
+                      void updateViewConfig({
+                        ...view.config,
+                        filters: [
+                          ...existing,
+                          {
+                            propertyId: property.id,
+                            operator: filterOperatorsFor(property.type)[0] ?? 'contains',
+                            value: null,
+                          },
+                        ],
+                      });
+                    }}
+                    onGroup={
+                      ['select', 'status', 'multi_select', 'checkbox', 'person'].includes(
+                        property.type,
+                      )
+                        ? () => {
+                            setFieldMenuId(null);
+                            void updateViewConfig({ ...view.config, groupPropertyId: property.id });
+                          }
+                        : undefined
+                    }
                     wrapped={wrappedIds.has(property.id)}
                     onToggleWrap={() => {
                       setFieldMenuId(null);
@@ -2487,6 +2649,199 @@ function TableDatabaseView({
   );
 }
 
+interface OptionsChange {
+  options: string[];
+  colors: Record<string, string>;
+  renames?: { from: string; to: string }[];
+  deletes?: string[];
+}
+
+/**
+ * Notion's "编辑属性" for option properties: the options list (drag to
+ * reorder, + to add) and, per option, rename / delete / colour.
+ */
+function OptionsEditor({
+  property,
+  onChange,
+}: {
+  property: DatabasePropertySummary;
+  onChange: (change: OptionsChange) => Promise<void>;
+}) {
+  const names = optionNames(property);
+  const storedColors =
+    property.config.optionColors &&
+    typeof property.config.optionColors === 'object' &&
+    !Array.isArray(property.config.optionColors)
+      ? (property.config.optionColors as Record<string, JsonValue>)
+      : {};
+  const colors: Record<string, string> = Object.fromEntries(
+    Object.entries(storedColors).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  );
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [openOption, setOpenOption] = useState<string | null>(null);
+  const [optionAnchor, setOptionAnchor] = useState<HTMLElement | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const save = (change: Partial<OptionsChange>) => onChange({ options: names, colors, ...change });
+  const add = () => {
+    const name = draft.trim();
+    setDraft('');
+    setAdding(false);
+    if (!name || names.includes(name)) return;
+    void save({ options: [...names, name] });
+  };
+  const rename = (from: string, to: string) => {
+    const next = to.trim();
+    if (!next || next === from || names.includes(next)) return;
+    const nextColors = { ...colors };
+    if (nextColors[from]) {
+      nextColors[next] = nextColors[from]!;
+      delete nextColors[from];
+    }
+    void save({
+      options: names.map((name) => (name === from ? next : name)),
+      colors: nextColors,
+      renames: [{ from, to: next }],
+    });
+    setOpenOption(null);
+  };
+  const remove = (name: string) => {
+    const nextColors = { ...colors };
+    delete nextColors[name];
+    void save({
+      options: names.filter((candidate) => candidate !== name),
+      colors: nextColors,
+      deletes: [name],
+    });
+    setOpenOption(null);
+  };
+  const recolor = (name: string, color: OptionColorName) =>
+    void save({ colors: { ...colors, [name]: color } });
+  const move = (name: string, before: string | null) => {
+    const rest = names.filter((candidate) => candidate !== name);
+    const index = before ? rest.indexOf(before) : rest.length;
+    rest.splice(index < 0 ? rest.length : index, 0, name);
+    void save({ options: rest });
+  };
+  const current = openOption ? chosenOptionColor(openOption, names) : null;
+  return (
+    <div className="database-options-editor">
+      <div className="database-options-heading">
+        <span>选项</span>
+        <button type="button" aria-label="添加选项" onClick={() => setAdding(true)}>
+          <Plus size={16} />
+        </button>
+      </div>
+      {adding ? (
+        <input
+          className="database-options-new"
+          autoFocus
+          value={draft}
+          placeholder="输入选项名称"
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={add}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              add();
+            }
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              setAdding(false);
+              setDraft('');
+            }
+          }}
+        />
+      ) : null}
+      {names.map((name) => (
+        <div
+          key={name}
+          className={`database-options-row${dragging === name ? ' is-dragging' : ''}`}
+          draggable
+          onDragStart={(event) => {
+            setDragging(name);
+            event.dataTransfer.effectAllowed = 'move';
+          }}
+          onDragEnd={() => setDragging(null)}
+          onDragOver={(event) => {
+            if (dragging && dragging !== name) event.preventDefault();
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            if (dragging && dragging !== name) move(dragging, name);
+            setDragging(null);
+          }}
+        >
+          <GripVertical size={14} className="database-options-grip" aria-hidden="true" />
+          <OptionChip name={name} options={names} status={property.type === 'status'} />
+          <button
+            type="button"
+            className="database-options-more"
+            aria-label={`编辑选项${name}`}
+            aria-expanded={openOption === name}
+            onClick={(event) => {
+              setOptionAnchor(event.currentTarget);
+              setOpenOption((open) => (open === name ? null : name));
+            }}
+          >
+            <ChevronRight size={14} />
+          </button>
+        </div>
+      ))}
+      <Floating
+        anchor={optionAnchor}
+        open={Boolean(openOption)}
+        onClose={() => setOpenOption(null)}
+        side
+        className="database-field-menu-pop database-option-menu"
+      >
+        {openOption ? (
+          <>
+            <div className="database-field-menu-name">
+              <input
+                key={openOption}
+                defaultValue={openOption}
+                aria-label="选项名称"
+                autoFocus
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    rename(openOption, event.currentTarget.value);
+                  }
+                }}
+                onBlur={(event) => rename(openOption, event.currentTarget.value)}
+              />
+            </div>
+            <button type="button" role="menuitem" onClick={() => remove(openOption)}>
+              <Trash2 size={16} /> 删除
+            </button>
+            <hr />
+            <p className="database-option-menu-heading">颜色</p>
+            {OPTION_COLOR_NAMES.map((color) => (
+              <button
+                key={color}
+                type="button"
+                role="menuitemradio"
+                aria-checked={current === color}
+                onClick={() => recolor(openOption, color)}
+              >
+                <i
+                  className="database-option-swatch"
+                  style={{ background: NAMED_SWATCHES[color].background }}
+                />
+                {OPTION_COLOR_LABELS[color]}
+                {current === color ? <Check size={14} className="database-menu-chevron" /> : null}
+              </button>
+            ))}
+          </>
+        ) : null}
+      </Floating>
+    </div>
+  );
+}
+
 interface DatabaseViewProps {
   organizationId: string;
   actorId: string;
@@ -2512,6 +2867,7 @@ interface DatabaseViewProps {
   onExpandRow?: (row: DatabaseRowSummary) => void;
   onAddProperty?: () => void;
   renameProperty?: (property: DatabasePropertySummary, name: string) => Promise<void>;
+  updateOptions?: (property: DatabasePropertySummary, change: OptionsChange) => Promise<void>;
   deleteProperty?: (property: DatabasePropertySummary) => Promise<void>;
   createProperty?: (input: {
     name: string;
@@ -2818,6 +3174,132 @@ function CardValues({
 
 const NO_GROUP = '\u0000none';
 
+/**
+ * A board card's title block, with Notion's hover actions in the corner:
+ * the pencil renames in place, "⋯" opens the card menu.
+ */
+function BoardCardTitle(props: DatabaseViewProps & { row: DatabaseRowSummary }) {
+  const { row } = props;
+  const [renaming, setRenaming] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const title = titleProperty(props.allProperties);
+  const commit = (value: string) => {
+    setRenaming(false);
+    if (title && value.trim() !== rowTitle(row, props.allProperties)) {
+      void props.saveCell(row, title, value.trim());
+    }
+  };
+  if (renaming && title) {
+    return (
+      <div className="database-card-rename">
+        <input
+          defaultValue={rowTitle(row, props.allProperties)}
+          aria-label="标题"
+          autoFocus
+          onFocus={(event) => event.currentTarget.select()}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              commit(event.currentTarget.value);
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              setRenaming(false);
+            }
+          }}
+          onBlur={(event) => commit(event.currentTarget.value)}
+        />
+      </div>
+    );
+  }
+  return (
+    <>
+      <button type="button" onClick={() => props.onExpandRow?.(row)}>
+        <CardTitle row={row} properties={props.properties} />
+      </button>
+      <div className={`database-card-actions${menuOpen ? ' open' : ''}`}>
+        {props.canEdit && title ? (
+          <button
+            type="button"
+            aria-label="编辑标题"
+            title="编辑标题"
+            onClick={() => setRenaming(true)}
+          >
+            <PenLine size={16} />
+          </button>
+        ) : null}
+        <button
+          ref={setMenuAnchor}
+          type="button"
+          aria-label="更多操作"
+          title="更多操作"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          <MoreHorizontal size={16} />
+        </button>
+      </div>
+      <Floating
+        anchor={menuAnchor}
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        className="database-field-menu-pop database-view-tab-menu"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setMenuOpen(false);
+            props.onExpandRow?.(row);
+          }}
+        >
+          <PanelRightOpen size={16} /> 打开
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setMenuOpen(false);
+            const url = new URL(`/p/${encodeURIComponent(row.pageId)}`, window.location.origin);
+            void navigator.clipboard
+              .writeText(url.toString())
+              .then(() => showToast('已拷贝链接', 'success'))
+              .catch(() => showToast('无法拷贝链接'));
+          }}
+        >
+          <Link2 size={16} /> 拷贝链接
+        </button>
+        {props.canEdit ? (
+          <>
+            <hr />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                props.duplicateRow(row);
+              }}
+            >
+              <Copy size={16} /> 创建副本
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="danger"
+              onClick={() => {
+                setMenuOpen(false);
+                props.removeRow(row);
+              }}
+            >
+              <Trash2 size={16} /> 删除
+            </button>
+          </>
+        ) : null}
+      </Floating>
+    </>
+  );
+}
+
 function BoardDatabaseView(props: DatabaseViewProps) {
   const groupCandidates = props.allProperties.filter((property) =>
     ['status', 'select', 'checkbox'].includes(property.type),
@@ -2873,14 +3355,11 @@ function BoardDatabaseView(props: DatabaseViewProps) {
         {[...groups].map(([key, group]) => (
           <section
             key={key}
-            style={
-              {
-                '--group-tint':
-                  key === NO_GROUP || groupProperty.type === 'checkbox'
-                    ? 'rgb(247 247 245)'
-                    : optionSwatch(key, options).background,
-              } as React.CSSProperties
-            }
+            style={boardGroupStyle(
+              key === NO_GROUP || groupProperty.type === 'checkbox'
+                ? null
+                : optionSwatch(key, options),
+            )}
             onDragOver={(event) => {
               if (!props.canEdit) return;
               event.preventDefault();
@@ -2918,9 +3397,7 @@ function BoardDatabaseView(props: DatabaseViewProps) {
                   event.dataTransfer.setData('application/x-rdocs-row', row.id);
                 }}
               >
-                <button type="button" onClick={() => props.onExpandRow?.(row)}>
-                  <CardTitle row={row} properties={props.properties} />
-                </button>
+                <BoardCardTitle {...props} row={row} />
                 <CardValues
                   row={row}
                   properties={cardProperties(row, props.properties, exclude)}
@@ -4283,6 +4760,155 @@ function renderView(
     case 'map':
       return <MapDatabaseView {...props} />;
   }
+}
+
+/**
+ * Notion's view-tab menu: click the active tab (or right-click any tab) for
+ * rename, layout, settings, link, duplicate and delete.
+ */
+function ViewTabMenu({
+  view,
+  anchor,
+  open,
+  canEdit,
+  canDelete,
+  onClose,
+  onRename,
+  onLayout,
+  onEdit,
+  onCopyLink,
+  onDuplicate,
+  onDelete,
+}: {
+  view: DatabaseViewSummary;
+  anchor: HTMLElement | null;
+  open: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  onClose: () => void;
+  onRename: (name: string) => void;
+  onLayout: (type: DatabaseViewType) => void;
+  onEdit: () => void;
+  onCopyLink: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+}) {
+  const [renaming, setRenaming] = useState(false);
+  const [layoutAnchor, setLayoutAnchor] = useState<HTMLButtonElement | null>(null);
+  const [layoutOpen, setLayoutOpen] = useState(false);
+  useEffect(() => {
+    if (!open) {
+      setRenaming(false);
+      setLayoutOpen(false);
+    }
+  }, [open]);
+  const commit = (value: string) => {
+    const name = value.trim();
+    if (name && name !== view.name) onRename(name);
+    setRenaming(false);
+  };
+  const LayoutIcon = VIEW_META[view.type].icon;
+  return (
+    <Floating
+      anchor={anchor}
+      open={open}
+      onClose={onClose}
+      className="database-field-menu-pop database-view-tab-menu"
+    >
+      {renaming ? (
+        <div className="database-field-menu-name">
+          <span aria-hidden="true">
+            <LayoutIcon size={16} />
+          </span>
+          <input
+            defaultValue={view.name}
+            maxLength={100}
+            aria-label="视图名称"
+            autoFocus
+            onFocus={(event) => event.currentTarget.select()}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                commit(event.currentTarget.value);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                setRenaming(false);
+              }
+            }}
+            onBlur={(event) => commit(event.currentTarget.value)}
+          />
+        </div>
+      ) : canEdit ? (
+        <button type="button" role="menuitem" onClick={() => setRenaming(true)}>
+          <PenLine size={16} /> 重命名
+        </button>
+      ) : null}
+      {canEdit ? (
+        <>
+          <button
+            ref={setLayoutAnchor}
+            type="button"
+            role="menuitem"
+            aria-expanded={layoutOpen}
+            onClick={() => setLayoutOpen((current) => !current)}
+          >
+            <LayoutIcon size={16} /> 显示为
+            <small className="database-menu-value">{VIEW_META[view.type].label}</small>
+            <ChevronRight size={14} className="database-menu-chevron" />
+          </button>
+          <Floating
+            anchor={layoutAnchor}
+            open={layoutOpen}
+            onClose={() => setLayoutOpen(false)}
+            side
+            className="database-field-menu-pop database-field-submenu"
+          >
+            {VIEW_ORDER.map((type) => {
+              const Icon = VIEW_META[type].icon;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={type === view.type}
+                  onClick={() => {
+                    setLayoutOpen(false);
+                    if (type !== view.type) onLayout(type);
+                  }}
+                >
+                  <Icon size={16} /> {VIEW_META[type].label}
+                  {type === view.type ? (
+                    <Check size={14} className="database-menu-chevron" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </Floating>
+        </>
+      ) : null}
+      <button type="button" role="menuitem" onClick={onEdit}>
+        <SlidersHorizontal size={16} /> 编辑视图
+      </button>
+      <hr />
+      <button type="button" role="menuitem" onClick={onCopyLink}>
+        <Link2 size={16} /> 拷贝视图链接
+      </button>
+      {canEdit ? (
+        <>
+          <hr />
+          <button type="button" role="menuitem" onClick={onDuplicate}>
+            <Copy size={16} /> 创建视图副本
+          </button>
+          {canDelete ? (
+            <button type="button" role="menuitem" className="danger" onClick={onDelete}>
+              <Trash2 size={16} /> 删除视图
+            </button>
+          ) : null}
+        </>
+      ) : null}
+    </Floating>
+  );
 }
 
 function ViewOptionsPanel({
@@ -5981,13 +6607,18 @@ export function DatabaseCanvas({
 }) {
   const root = useRef<HTMLElement>(null);
   const [snapshot, setSnapshot] = useState(initialSnapshot);
-  const [activeViewId, setActiveViewId] = useState(() =>
-    readStoredDatabaseViewId(
+  const [activeViewId, setActiveViewId] = useState(() => {
+    const viewIds = initialSnapshot.views.map((view) => view.id);
+    // A "拷贝视图链接" link (?v=<view id>) wins over the remembered view.
+    const linked =
+      typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('v');
+    if (linked && viewIds.includes(linked)) return linked;
+    return readStoredDatabaseViewId(
       initialSnapshot.database.id,
-      initialSnapshot.views.map((view) => view.id),
+      viewIds,
       typeof window === 'undefined' ? null : window.localStorage,
-    ),
-  );
+    );
+  });
   const [query, setQuery] = useState('');
   const [propertyDialog, setPropertyDialog] = useState<DatabasePropertySummary | 'new' | null>(
     null,
@@ -6014,6 +6645,8 @@ export function DatabaseCanvas({
     }
   };
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [viewTabMenuOpen, setViewTabMenuOpen] = useState(false);
+  const [viewTabAnchor, setViewTabAnchor] = useState<HTMLElement | null>(null);
   const [viewPanel, setViewPanel] = useState<
     'filter' | 'sort' | 'group' | 'fields' | 'more' | null
   >(null);
@@ -6355,6 +6988,44 @@ export function DatabaseCanvas({
     if (viewSaveQueue.current.get(viewId) === save) viewSaveQueue.current.delete(viewId);
   };
 
+  const patchActiveView = async (input: { name?: string; type?: DatabaseViewType }) => {
+    if (!activeView || !editable) return;
+    const viewId = activeView.id;
+    setSnapshot((current) => ({
+      ...current,
+      views: current.views.map((view) => (view.id === viewId ? { ...view, ...input } : view)),
+    }));
+    try {
+      const { view } = await updateDatabaseView(snapshot.database.id, viewId, input);
+      setSnapshot((current) => ({
+        ...current,
+        views: current.views.map((candidate) => (candidate.id === view.id ? view : candidate)),
+      }));
+    } catch (reason) {
+      showToast(reason instanceof Error ? reason.message : '无法更新视图');
+      try {
+        setSnapshot(await getDatabase(snapshot.database.id));
+      } catch {
+        // Keep the optimistic state while offline.
+      }
+    }
+  };
+
+  const duplicateActiveView = async () => {
+    if (!activeView || !editable) return;
+    try {
+      const { view } = await createDatabaseView(snapshot.database.id, {
+        name: `${activeView.name} 副本`,
+        type: activeView.type,
+        config: activeView.config,
+      });
+      await refresh();
+      setActiveViewId(view.id);
+    } catch (reason) {
+      showToast(reason instanceof Error ? reason.message : '无法创建视图副本');
+    }
+  };
+
   const removeActiveView = async () => {
     if (!activeView || !editable) return;
     if (
@@ -6445,6 +7116,24 @@ export function DatabaseCanvas({
           }
         }
       : undefined,
+    updateOptions: editable
+      ? async (property, change) => {
+          try {
+            await updateDatabaseProperty(snapshot.database.id, property.id, {
+              config: {
+                ...property.config,
+                options: change.options,
+                optionColors: change.colors,
+              },
+              optionRenames: change.renames,
+              optionDeletes: change.deletes,
+            });
+            await refresh();
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : '无法保存选项');
+          }
+        }
+      : undefined,
     renameProperty: editable
       ? async (property, name) => {
           try {
@@ -6529,12 +7218,64 @@ export function DatabaseCanvas({
                 type="button"
                 role="tab"
                 aria-selected={view.id === activeView.id}
-                onClick={() => setActiveViewId(view.id)}
+                onClick={(event) => {
+                  if (view.id === activeView.id) {
+                    setViewTabAnchor(event.currentTarget);
+                    setViewTabMenuOpen((current) => !current);
+                  } else {
+                    setViewTabMenuOpen(false);
+                    setActiveViewId(view.id);
+                  }
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setActiveViewId(view.id);
+                  setViewTabAnchor(event.currentTarget);
+                  setViewTabMenuOpen(true);
+                }}
+                aria-haspopup={view.id === activeView.id ? 'menu' : undefined}
+                aria-expanded={view.id === activeView.id ? viewTabMenuOpen : undefined}
               >
                 <Icon size={14} /> {view.name}
               </button>
             );
           })}
+          <ViewTabMenu
+            view={activeView}
+            anchor={viewTabAnchor}
+            open={viewTabMenuOpen}
+            canEdit={editable}
+            canDelete={editable && snapshot.views.length > 1}
+            onClose={() => setViewTabMenuOpen(false)}
+            onRename={(name) => void patchActiveView({ name })}
+            onLayout={(type) => {
+              setViewTabMenuOpen(false);
+              void patchActiveView({ type });
+            }}
+            onEdit={() => {
+              setViewTabMenuOpen(false);
+              setViewPanel(null);
+              setViewMenuOpen(true);
+            }}
+            onCopyLink={() => {
+              setViewTabMenuOpen(false);
+              const url = new URL(window.location.href);
+              url.searchParams.set('v', activeView.id);
+              url.hash = '';
+              void navigator.clipboard
+                .writeText(url.toString())
+                .then(() => showToast('已拷贝视图链接', 'success'))
+                .catch(() => showToast('无法拷贝链接'));
+            }}
+            onDuplicate={() => {
+              setViewTabMenuOpen(false);
+              void duplicateActiveView();
+            }}
+            onDelete={() => {
+              setViewTabMenuOpen(false);
+              void removeActiveView();
+            }}
+          />
           {editable ? (
             <>
               <button
@@ -6678,7 +7419,7 @@ export function DatabaseCanvas({
           {editable ? (
             <div className="database-new-split">
               <button type="button" disabled={busy} onClick={() => void addRow()}>
-                <Plus size={14} /> 新建
+                新建
               </button>
               <button
                 type="button"
