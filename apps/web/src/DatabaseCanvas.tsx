@@ -29,6 +29,8 @@ import {
   LayoutTemplate,
   Layers,
   Link2,
+  PenLine,
+  SlidersHorizontal,
   List,
   Mail,
   ListPlus,
@@ -4636,6 +4638,155 @@ function renderView(
   }
 }
 
+/**
+ * Notion's view-tab menu: click the active tab (or right-click any tab) for
+ * rename, layout, settings, link, duplicate and delete.
+ */
+function ViewTabMenu({
+  view,
+  anchor,
+  open,
+  canEdit,
+  canDelete,
+  onClose,
+  onRename,
+  onLayout,
+  onEdit,
+  onCopyLink,
+  onDuplicate,
+  onDelete,
+}: {
+  view: DatabaseViewSummary;
+  anchor: HTMLElement | null;
+  open: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  onClose: () => void;
+  onRename: (name: string) => void;
+  onLayout: (type: DatabaseViewType) => void;
+  onEdit: () => void;
+  onCopyLink: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+}) {
+  const [renaming, setRenaming] = useState(false);
+  const [layoutAnchor, setLayoutAnchor] = useState<HTMLButtonElement | null>(null);
+  const [layoutOpen, setLayoutOpen] = useState(false);
+  useEffect(() => {
+    if (!open) {
+      setRenaming(false);
+      setLayoutOpen(false);
+    }
+  }, [open]);
+  const commit = (value: string) => {
+    const name = value.trim();
+    if (name && name !== view.name) onRename(name);
+    setRenaming(false);
+  };
+  const LayoutIcon = VIEW_META[view.type].icon;
+  return (
+    <Floating
+      anchor={anchor}
+      open={open}
+      onClose={onClose}
+      className="database-field-menu-pop database-view-tab-menu"
+    >
+      {renaming ? (
+        <div className="database-field-menu-name">
+          <span aria-hidden="true">
+            <LayoutIcon size={16} />
+          </span>
+          <input
+            defaultValue={view.name}
+            maxLength={100}
+            aria-label="视图名称"
+            autoFocus
+            onFocus={(event) => event.currentTarget.select()}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                commit(event.currentTarget.value);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                setRenaming(false);
+              }
+            }}
+            onBlur={(event) => commit(event.currentTarget.value)}
+          />
+        </div>
+      ) : canEdit ? (
+        <button type="button" role="menuitem" onClick={() => setRenaming(true)}>
+          <PenLine size={16} /> 重命名
+        </button>
+      ) : null}
+      {canEdit ? (
+        <>
+          <button
+            ref={setLayoutAnchor}
+            type="button"
+            role="menuitem"
+            aria-expanded={layoutOpen}
+            onClick={() => setLayoutOpen((current) => !current)}
+          >
+            <LayoutIcon size={16} /> 显示为
+            <small className="database-menu-value">{VIEW_META[view.type].label}</small>
+            <ChevronRight size={14} className="database-menu-chevron" />
+          </button>
+          <Floating
+            anchor={layoutAnchor}
+            open={layoutOpen}
+            onClose={() => setLayoutOpen(false)}
+            side
+            className="database-field-menu-pop database-field-submenu"
+          >
+            {VIEW_ORDER.map((type) => {
+              const Icon = VIEW_META[type].icon;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={type === view.type}
+                  onClick={() => {
+                    setLayoutOpen(false);
+                    if (type !== view.type) onLayout(type);
+                  }}
+                >
+                  <Icon size={16} /> {VIEW_META[type].label}
+                  {type === view.type ? (
+                    <Check size={14} className="database-menu-chevron" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </Floating>
+        </>
+      ) : null}
+      <button type="button" role="menuitem" onClick={onEdit}>
+        <SlidersHorizontal size={16} /> 编辑视图
+      </button>
+      <hr />
+      <button type="button" role="menuitem" onClick={onCopyLink}>
+        <Link2 size={16} /> 拷贝视图链接
+      </button>
+      {canEdit ? (
+        <>
+          <hr />
+          <button type="button" role="menuitem" onClick={onDuplicate}>
+            <Copy size={16} /> 创建视图副本
+          </button>
+          {canDelete ? (
+            <button type="button" role="menuitem" className="danger" onClick={onDelete}>
+              <Trash2 size={16} /> 删除视图
+            </button>
+          ) : null}
+        </>
+      ) : null}
+    </Floating>
+  );
+}
+
 function ViewOptionsPanel({
   view,
   properties,
@@ -6332,13 +6483,18 @@ export function DatabaseCanvas({
 }) {
   const root = useRef<HTMLElement>(null);
   const [snapshot, setSnapshot] = useState(initialSnapshot);
-  const [activeViewId, setActiveViewId] = useState(() =>
-    readStoredDatabaseViewId(
+  const [activeViewId, setActiveViewId] = useState(() => {
+    const viewIds = initialSnapshot.views.map((view) => view.id);
+    // A "拷贝视图链接" link (?v=<view id>) wins over the remembered view.
+    const linked =
+      typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('v');
+    if (linked && viewIds.includes(linked)) return linked;
+    return readStoredDatabaseViewId(
       initialSnapshot.database.id,
-      initialSnapshot.views.map((view) => view.id),
+      viewIds,
       typeof window === 'undefined' ? null : window.localStorage,
-    ),
-  );
+    );
+  });
   const [query, setQuery] = useState('');
   const [propertyDialog, setPropertyDialog] = useState<DatabasePropertySummary | 'new' | null>(
     null,
@@ -6365,6 +6521,8 @@ export function DatabaseCanvas({
     }
   };
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [viewTabMenuOpen, setViewTabMenuOpen] = useState(false);
+  const [viewTabAnchor, setViewTabAnchor] = useState<HTMLElement | null>(null);
   const [viewPanel, setViewPanel] = useState<
     'filter' | 'sort' | 'group' | 'fields' | 'more' | null
   >(null);
@@ -6706,6 +6864,44 @@ export function DatabaseCanvas({
     if (viewSaveQueue.current.get(viewId) === save) viewSaveQueue.current.delete(viewId);
   };
 
+  const patchActiveView = async (input: { name?: string; type?: DatabaseViewType }) => {
+    if (!activeView || !editable) return;
+    const viewId = activeView.id;
+    setSnapshot((current) => ({
+      ...current,
+      views: current.views.map((view) => (view.id === viewId ? { ...view, ...input } : view)),
+    }));
+    try {
+      const { view } = await updateDatabaseView(snapshot.database.id, viewId, input);
+      setSnapshot((current) => ({
+        ...current,
+        views: current.views.map((candidate) => (candidate.id === view.id ? view : candidate)),
+      }));
+    } catch (reason) {
+      showToast(reason instanceof Error ? reason.message : '无法更新视图');
+      try {
+        setSnapshot(await getDatabase(snapshot.database.id));
+      } catch {
+        // Keep the optimistic state while offline.
+      }
+    }
+  };
+
+  const duplicateActiveView = async () => {
+    if (!activeView || !editable) return;
+    try {
+      const { view } = await createDatabaseView(snapshot.database.id, {
+        name: `${activeView.name} 副本`,
+        type: activeView.type,
+        config: activeView.config,
+      });
+      await refresh();
+      setActiveViewId(view.id);
+    } catch (reason) {
+      showToast(reason instanceof Error ? reason.message : '无法创建视图副本');
+    }
+  };
+
   const removeActiveView = async () => {
     if (!activeView || !editable) return;
     if (
@@ -6898,12 +7094,64 @@ export function DatabaseCanvas({
                 type="button"
                 role="tab"
                 aria-selected={view.id === activeView.id}
-                onClick={() => setActiveViewId(view.id)}
+                onClick={(event) => {
+                  if (view.id === activeView.id) {
+                    setViewTabAnchor(event.currentTarget);
+                    setViewTabMenuOpen((current) => !current);
+                  } else {
+                    setViewTabMenuOpen(false);
+                    setActiveViewId(view.id);
+                  }
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setActiveViewId(view.id);
+                  setViewTabAnchor(event.currentTarget);
+                  setViewTabMenuOpen(true);
+                }}
+                aria-haspopup={view.id === activeView.id ? 'menu' : undefined}
+                aria-expanded={view.id === activeView.id ? viewTabMenuOpen : undefined}
               >
                 <Icon size={14} /> {view.name}
               </button>
             );
           })}
+          <ViewTabMenu
+            view={activeView}
+            anchor={viewTabAnchor}
+            open={viewTabMenuOpen}
+            canEdit={editable}
+            canDelete={editable && snapshot.views.length > 1}
+            onClose={() => setViewTabMenuOpen(false)}
+            onRename={(name) => void patchActiveView({ name })}
+            onLayout={(type) => {
+              setViewTabMenuOpen(false);
+              void patchActiveView({ type });
+            }}
+            onEdit={() => {
+              setViewTabMenuOpen(false);
+              setViewPanel(null);
+              setViewMenuOpen(true);
+            }}
+            onCopyLink={() => {
+              setViewTabMenuOpen(false);
+              const url = new URL(window.location.href);
+              url.searchParams.set('v', activeView.id);
+              url.hash = '';
+              void navigator.clipboard
+                .writeText(url.toString())
+                .then(() => showToast('已拷贝视图链接', 'success'))
+                .catch(() => showToast('无法拷贝链接'));
+            }}
+            onDuplicate={() => {
+              setViewTabMenuOpen(false);
+              void duplicateActiveView();
+            }}
+            onDelete={() => {
+              setViewTabMenuOpen(false);
+              void removeActiveView();
+            }}
+          />
           {editable ? (
             <>
               <button
