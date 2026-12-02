@@ -1397,6 +1397,11 @@ async function updateProperty(
   } catch {
     return error('属性名称已存在', 409);
   }
+  // Renaming or deleting an option changes the rows that use it (Notion).
+  if (['select', 'status', 'multi_select'].includes(existing.type)) {
+    const statements = optionChangeStatements(env, existing, input, actor.id, now);
+    if (statements.length) await env.DB.batch(statements);
+  }
   const property = await env.DB.prepare(
     `SELECT id, database_id, name, type, config_json, sort_order, created_at, updated_at
        FROM database_properties WHERE id = ?`,
@@ -1413,6 +1418,71 @@ async function updateProperty(
     propertyId,
   );
   return json({ property: propertySummary(property) });
+}
+
+/** Cell updates for renamed (`optionRenames`) and deleted (`optionDeletes`) options. */
+function optionChangeStatements(
+  env: Env,
+  property: PropertyRecord,
+  input: Record<string, unknown>,
+  actorId: string,
+  now: number,
+): D1PreparedStatement[] {
+  const label = (value: unknown) =>
+    typeof value === 'string' && value.trim() ? value.trim().slice(0, 200) : null;
+  const renames = (Array.isArray(input.optionRenames) ? input.optionRenames : [])
+    .slice(0, 100)
+    .flatMap((entry) => {
+      const item = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+      const from = label(item.from);
+      const to = label(item.to);
+      return from && to && from !== to ? [{ from, to }] : [];
+    });
+  const deletes = (Array.isArray(input.optionDeletes) ? input.optionDeletes : [])
+    .slice(0, 100)
+    .flatMap((value) => (label(value) ? [label(value)!] : []));
+  const statements: D1PreparedStatement[] = [];
+  const multi = property.type === 'multi_select';
+  for (const { from, to } of renames) {
+    statements.push(
+      multi
+        ? env.DB.prepare(
+            `UPDATE database_cells
+                SET value_json = (
+                      SELECT json_group_array(CASE WHEN value = ? THEN ? ELSE value END)
+                        FROM json_each(database_cells.value_json)
+                    ),
+                    updated_by = ?, updated_at = ?
+              WHERE property_id = ? AND EXISTS (
+                SELECT 1 FROM json_each(database_cells.value_json) WHERE value = ?
+              )`,
+          ).bind(from, to, actorId, now, property.id, from)
+        : env.DB.prepare(
+            `UPDATE database_cells SET value_json = ?, updated_by = ?, updated_at = ?
+              WHERE property_id = ? AND value_json = ?`,
+          ).bind(JSON.stringify(to), actorId, now, property.id, JSON.stringify(from)),
+    );
+  }
+  for (const name of deletes) {
+    statements.push(
+      multi
+        ? env.DB.prepare(
+            `UPDATE database_cells
+                SET value_json = (
+                      SELECT json_group_array(value) FROM json_each(database_cells.value_json)
+                       WHERE value <> ?
+                    ),
+                    updated_by = ?, updated_at = ?
+              WHERE property_id = ? AND EXISTS (
+                SELECT 1 FROM json_each(database_cells.value_json) WHERE value = ?
+              )`,
+          ).bind(name, actorId, now, property.id, name)
+        : env.DB.prepare(
+            `DELETE FROM database_cells WHERE property_id = ? AND value_json = ?`,
+          ).bind(property.id, JSON.stringify(name)),
+    );
+  }
+  return statements;
 }
 
 async function deleteProperty(

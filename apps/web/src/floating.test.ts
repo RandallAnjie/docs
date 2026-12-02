@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { placeAnchored } from './floating';
+import { placeAnchored, placeBeside } from './floating';
 
 const viewport = { viewportWidth: 1200, viewportHeight: 800 };
 
@@ -57,5 +57,25 @@ describe('anchored floating layers', () => {
       ...viewport,
     });
     expect(placed.maxHeight).toBeLessThan(400);
+  });
+});
+
+describe('sub-menus beside their item', () => {
+  const item = { top: 300, bottom: 329, left: 600, right: 820 };
+  it('opens to the right, top-aligned', () => {
+    expect(placeBeside({ anchor: item, width: 280, height: 200, ...viewport })).toMatchObject({
+      left: 824,
+      top: 296,
+    });
+  });
+  it('flips left without room on the right and stays on screen', () => {
+    const placed = placeBeside({
+      anchor: { ...item, left: 900, right: 1120 },
+      width: 280,
+      height: 700,
+      ...viewport,
+    });
+    expect(placed.left).toBe(900 - 4 - 280);
+    expect(placed.top).toBe(800 - 8 - 700);
   });
 });
