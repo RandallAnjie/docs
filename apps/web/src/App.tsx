@@ -580,6 +580,20 @@ function slashContext(editor: Editor): SlashContext | null {
   };
 }
 
+/** Markdown shortcuts shown on the right of the slash menu, as in Notion. */
+const SLASH_SHORTCUTS: Partial<Record<SlashCommandId, string>> = {
+  'heading-1': '#',
+  'heading-2': '##',
+  'heading-3': '###',
+  'bullet-list': '-',
+  'numbered-list': '1.',
+  'task-list': '[]',
+  quote: '"',
+  code: '```',
+  divider: '---',
+  'block-math': '$$',
+};
+
 const SLASH_GROUPS: { label: string; ids: SlashCommandId[] }[] = [
   {
     label: '基础',
@@ -5284,8 +5298,14 @@ function CollaborativeEditor({
 
   const filteredSlashCommands = useMemo(() => {
     const query = slashMenu?.query.trim().toLocaleLowerCase() ?? '';
-    if (!query) return SLASH_COMMANDS;
-    return rankSlashCommands(SLASH_COMMANDS, query);
+    const ranked = query ? rankSlashCommands(SLASH_COMMANDS, query) : SLASH_COMMANDS;
+    // Without a query the menu lists commands by group; keep the keyboard
+    // order (and the highlighted first item) the same as what's shown.
+    if (query) return ranked;
+    const grouped = SLASH_GROUPS.flatMap((group) =>
+      ranked.filter((command) => group.ids.includes(command.id)),
+    );
+    return grouped.length ? grouped : ranked;
   }, [slashMenu?.query]);
 
   const runSlashCommand = useCallback(
@@ -5950,20 +5970,20 @@ function CollaborativeEditor({
           style={{ left: slashMenu.left, top: slashMenu.top }}
           onMouseDown={keepEditorFocus}
         >
-          <header>
-            <strong>插入</strong>
-            <span>输入筛选 · ↑↓ 选择 · Esc 关闭</span>
-          </header>
           <div>
             {filteredSlashCommands.length ? (
-              SLASH_GROUPS.map((group) => {
-                const items = filteredSlashCommands.filter((command) =>
-                  group.ids.includes(command.id),
-                );
+              (slashMenu.query.trim()
+                ? [{ label: '', ids: filteredSlashCommands.map((command) => command.id) }]
+                : SLASH_GROUPS
+              ).map((group) => {
+                // A search shows one ranked list (no group headings).
+                const items = slashMenu.query.trim()
+                  ? filteredSlashCommands
+                  : filteredSlashCommands.filter((command) => group.ids.includes(command.id));
                 if (!items.length) return null;
                 return (
-                  <Fragment key={group.label}>
-                    <p className="slash-group-label">{group.label}</p>
+                  <Fragment key={group.label || 'results'}>
+                    {group.label ? <p className="slash-group-label">{group.label}</p> : null}
                     {items.map((command) => {
                       const index = filteredSlashCommands.indexOf(command);
                       return (
@@ -5979,10 +5999,14 @@ function CollaborativeEditor({
                           onClick={() => runSlashCommand(command.id)}
                         >
                           <span className="slash-command-icon">{slashCommandIcon(command.id)}</span>
-                          <span>
-                            <strong>{command.label}</strong>
-                            <small>{command.description}</small>
+                          <span className="slash-command-label" title={command.description}>
+                            {command.label}
                           </span>
+                          {SLASH_SHORTCUTS[command.id] ? (
+                            <kbd className="slash-command-shortcut">
+                              {SLASH_SHORTCUTS[command.id]}
+                            </kbd>
+                          ) : null}
                         </button>
                       );
                     })}
@@ -5993,6 +6017,19 @@ function CollaborativeEditor({
               <p>没有匹配的内容块</p>
             )}
           </div>
+          <button
+            type="button"
+            className="slash-menu-close"
+            onClick={() =>
+              setSlashMenu((current) => {
+                if (current) dismissedSlashFrom.current = current.from;
+                return null;
+              })
+            }
+          >
+            <span>关闭菜单</span>
+            <kbd>esc</kbd>
+          </button>
         </div>
       ) : null}
     </div>
