@@ -148,6 +148,7 @@ import {
   OPTION_COLOR_LABELS,
   OPTION_COLOR_NAMES,
   type OptionColorName,
+  type OptionSwatch,
   cellCopyText,
   compactUrl,
   defaultColumnWidth,
@@ -960,6 +961,23 @@ function PlaceCell({
       ) : null}
     </div>
   );
+}
+
+/**
+ * A board column's colours (Notion): a faint tint of the group's colour,
+ * and the group colour for its count and "新建"; grey groups stay neutral.
+ */
+function boardGroupStyle(swatch: OptionSwatch | null): React.CSSProperties {
+  const neutral = !swatch || swatch === NAMED_SWATCHES.gray || swatch === NAMED_SWATCHES.default;
+  return {
+    '--group-tint': neutral
+      ? 'rgb(66 35 3 / 3%)'
+      : `color-mix(in srgb, ${swatch.dot} 5%, transparent)`,
+    '--group-ring': neutral
+      ? 'rgb(42 28 0 / 7%)'
+      : `color-mix(in srgb, ${swatch.dot} 10%, transparent)`,
+    '--group-ink': neutral ? 'rgb(95 94 89)' : swatch.dot,
+  } as React.CSSProperties;
 }
 
 function OptionChip({
@@ -3209,14 +3227,11 @@ function BoardDatabaseView(props: DatabaseViewProps) {
         {[...groups].map(([key, group]) => (
           <section
             key={key}
-            style={
-              {
-                '--group-tint':
-                  key === NO_GROUP || groupProperty.type === 'checkbox'
-                    ? 'rgb(247 247 245)'
-                    : optionSwatch(key, options).background,
-              } as React.CSSProperties
-            }
+            style={boardGroupStyle(
+              key === NO_GROUP || groupProperty.type === 'checkbox'
+                ? null
+                : optionSwatch(key, options),
+            )}
             onDragOver={(event) => {
               if (!props.canEdit) return;
               event.preventDefault();
