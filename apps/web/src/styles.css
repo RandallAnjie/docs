@@ -18017,3 +18017,38 @@ a:focus-visible,
 .database-canvas .database-board .database-board-add:hover {
   background: rgb(33 27 23 / 5%);
 }
+
+/* View-tab menu, Notion's: 220px, 4px inset, 28px rows 1px apart. */
+.floating-layer.database-view-tab-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.floating-layer.database-view-tab-menu > button {
+  height: 28px;
+  gap: 8px;
+}
+.floating-layer.database-view-tab-menu > button > svg:first-child {
+  width: 20px;
+  height: 16px;
+}
+.floating-layer.database-view-tab-menu > hr {
+  margin: 3px 8px;
+}
+.floating-layer.database-field-menu-pop .database-menu-value {
+  margin-left: auto;
+  color: rgb(125 122 117);
+  font-size: 14px;
+}
+.floating-layer.database-field-menu-pop .database-menu-value + .database-menu-chevron {
+  margin-left: 0;
+}
+.database-canvas .database-tabs > button[aria-expanded='true'] {
+  background: rgb(33 27 23 / 5%);
+}
+.floating-layer.database-view-tab-menu > button.danger:not(:hover) {
+  color: rgb(44 44 43);
+}
+.floating-layer.database-view-tab-menu > button.danger:not(:hover) svg {
+  color: rgb(44 44 43);
+}
