@@ -3174,6 +3174,132 @@ function CardValues({
 
 const NO_GROUP = '\u0000none';
 
+/**
+ * A board card's title block, with Notion's hover actions in the corner:
+ * the pencil renames in place, "⋯" opens the card menu.
+ */
+function BoardCardTitle(props: DatabaseViewProps & { row: DatabaseRowSummary }) {
+  const { row } = props;
+  const [renaming, setRenaming] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const title = titleProperty(props.allProperties);
+  const commit = (value: string) => {
+    setRenaming(false);
+    if (title && value.trim() !== rowTitle(row, props.allProperties)) {
+      void props.saveCell(row, title, value.trim());
+    }
+  };
+  if (renaming && title) {
+    return (
+      <div className="database-card-rename">
+        <input
+          defaultValue={rowTitle(row, props.allProperties)}
+          aria-label="标题"
+          autoFocus
+          onFocus={(event) => event.currentTarget.select()}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              commit(event.currentTarget.value);
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              setRenaming(false);
+            }
+          }}
+          onBlur={(event) => commit(event.currentTarget.value)}
+        />
+      </div>
+    );
+  }
+  return (
+    <>
+      <button type="button" onClick={() => props.onExpandRow?.(row)}>
+        <CardTitle row={row} properties={props.properties} />
+      </button>
+      <div className={`database-card-actions${menuOpen ? ' open' : ''}`}>
+        {props.canEdit && title ? (
+          <button
+            type="button"
+            aria-label="编辑标题"
+            title="编辑标题"
+            onClick={() => setRenaming(true)}
+          >
+            <PenLine size={16} />
+          </button>
+        ) : null}
+        <button
+          ref={setMenuAnchor}
+          type="button"
+          aria-label="更多操作"
+          title="更多操作"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          <MoreHorizontal size={16} />
+        </button>
+      </div>
+      <Floating
+        anchor={menuAnchor}
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        className="database-field-menu-pop database-view-tab-menu"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setMenuOpen(false);
+            props.onExpandRow?.(row);
+          }}
+        >
+          <PanelRightOpen size={16} /> 打开
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setMenuOpen(false);
+            const url = new URL(`/p/${encodeURIComponent(row.pageId)}`, window.location.origin);
+            void navigator.clipboard
+              .writeText(url.toString())
+              .then(() => showToast('已拷贝链接', 'success'))
+              .catch(() => showToast('无法拷贝链接'));
+          }}
+        >
+          <Link2 size={16} /> 拷贝链接
+        </button>
+        {props.canEdit ? (
+          <>
+            <hr />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                props.duplicateRow(row);
+              }}
+            >
+              <Copy size={16} /> 创建副本
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="danger"
+              onClick={() => {
+                setMenuOpen(false);
+                props.removeRow(row);
+              }}
+            >
+              <Trash2 size={16} /> 删除
+            </button>
+          </>
+        ) : null}
+      </Floating>
+    </>
+  );
+}
+
 function BoardDatabaseView(props: DatabaseViewProps) {
   const groupCandidates = props.allProperties.filter((property) =>
     ['status', 'select', 'checkbox'].includes(property.type),
@@ -3271,9 +3397,7 @@ function BoardDatabaseView(props: DatabaseViewProps) {
                   event.dataTransfer.setData('application/x-rdocs-row', row.id);
                 }}
               >
-                <button type="button" onClick={() => props.onExpandRow?.(row)}>
-                  <CardTitle row={row} properties={props.properties} />
-                </button>
+                <BoardCardTitle {...props} row={row} />
                 <CardValues
                   row={row}
                   properties={cardProperties(row, props.properties, exclude)}
